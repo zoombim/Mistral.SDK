@@ -76,32 +76,8 @@ namespace Mistral.SDK.Completions
                         FinishReason = finishReason,
                     };
 
-                    if (choice.Delta?.ContentChunks is { Count: > 0 })
-                    {
-                        foreach (var chunk in choice.Delta.ContentChunks)
-                            AddContentFromChunk(chunk, update.Contents);
-                    }
-                    else if (!string.IsNullOrEmpty(choice.Delta?.Content))
-                    {
-                        update.Contents.Add(new TextContent(choice.Delta.Content));
-                    }
-
-                    if (choice.Delta?.ToolCalls is { Count: > 0 })
-                    {
-                        foreach (var toolCall in choice.Delta.ToolCalls)
-                        {
-                            Dictionary<string, object> arguments = null;
-                            if (toolCall.Function.Arguments is not null)
-                            {
-                                arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(toolCall.Function.Arguments.ToString());
-                            }
-
-                            update.Contents.Add(new FunctionCallContent(
-                                toolCall.Id,
-                                toolCall.Function.Name,
-                                arguments));
-                        }
-                    }
+                    if (choice.Delta is not null)
+                        AddMessageContents(choice.Delta, update.Contents);
 
                     yield return update;
                 }
@@ -394,41 +370,44 @@ namespace Mistral.SDK.Completions
             }
         }
 
-        public static List<AIContent> ProcessResponseContent(ChatCompletionResponse response)
+        internal static List<AIContent> ProcessResponseContent(ChatCompletionResponse response)
         {
             List<AIContent> contents = new();
 
             foreach (var choice in response.Choices)
-            {
-                if (choice.Message.ContentChunks is { Count: > 0 })
-                {
-                    foreach (var chunk in choice.Message.ContentChunks)
-                        AddContentFromChunk(chunk, contents);
-                }
-                else
-                {
-                    contents.Add(new TextContent(choice.Message.Content ?? string.Empty));
-                }
-
-                if (choice.Message.ToolCalls is not null)
-                {
-                    foreach (var toolCall in choice.Message.ToolCalls)
-                    {
-                        Dictionary<string, object> arguments = null;
-                        if (toolCall.Function.Arguments is not null)
-                        {
-                            arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(toolCall.Function.Arguments.ToString());
-                        }
-
-                        contents.Add(new FunctionCallContent(
-                            toolCall.Id,
-                            toolCall.Function.Name,
-                            arguments));
-                    }
-                }
-            }
+                AddMessageContents(choice.Message, contents);
 
             return contents;
+        }
+
+        private static void AddMessageContents(DTOs.ChatMessage message, IList<AIContent> target)
+        {
+            if (message.ContentChunks is { Count: > 0 })
+            {
+                foreach (var chunk in message.ContentChunks)
+                    AddContentFromChunk(chunk, target);
+            }
+            else if (!string.IsNullOrEmpty(message.Content))
+            {
+                target.Add(new TextContent(message.Content));
+            }
+
+            if (message.ToolCalls is { Count: > 0 })
+            {
+                foreach (var toolCall in message.ToolCalls)
+                {
+                    Dictionary<string, object> arguments = null;
+                    if (toolCall.Function.Arguments is not null)
+                    {
+                        arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(toolCall.Function.Arguments.ToString());
+                    }
+
+                    target.Add(new FunctionCallContent(
+                        toolCall.Id,
+                        toolCall.Function.Name,
+                        arguments));
+                }
+            }
         }
 
         private static void AddContentFromChunk(ChatMessageContentChunk chunk, IList<AIContent> target)

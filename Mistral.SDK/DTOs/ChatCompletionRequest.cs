@@ -128,6 +128,6 @@ namespace Mistral.SDK.DTOs
         /// Only supported on mistral-small-latest and mistral-medium-3-5 (adjustable reasoning).
         /// </summary>
         [JsonPropertyName("reasoning_effort")]
-        public string? ReasoningEffort { get; set; }
+        public string ReasoningEffort { get; set; }
     }
 }
