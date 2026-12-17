@@ -39,8 +39,6 @@ namespace Mistral.SDK.DTOs
 
         }
 
-
-        [JsonConverter(typeof(JsonPropertyNameEnumConverter<RoleEnum>))]
         public enum RoleEnum
         {
             /// <summary>
@@ -88,7 +86,7 @@ namespace Mistral.SDK.DTOs
         /// </summary>
         /// <remarks>Not serialized directly (the converter handles this).</remarks>
         [JsonIgnore]
-        public List<ChatMessageContentChunk>? ContentChunks { get; set; }
+        public List<ChatMessageContentChunk> ContentChunks { get; set; }
 
         [JsonPropertyName("tool_calls")]
         public List<ToolCall> ToolCalls { get; set; }

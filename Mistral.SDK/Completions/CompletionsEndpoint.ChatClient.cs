@@ -151,56 +151,38 @@ namespace Mistral.SDK.Completions
                         DTOs.ChatMessage.RoleEnum.User;
 
                     // We collect all multimodal chunks for this message
-                    List<ChatMessageContentChunk>? chunks = null;
+                    List<ChatMessageContentChunk> chunks = null;
+                    List<ToolCall> toolCalls = null;
 
                     foreach (AIContent content in m.Contents)
                     {
                         switch (content)
                         {
                             case TextContent tc:
-                                (chunks ??= []).Add(new ChatMessageContentChunk
+                                (chunks ??= []).Add(new ChatMessageContentChunk("text")
                                 {
-                                    Type = "text",
                                     Text = tc.Text
                                 });
                                 break;
 
                             case DataContent dc:
-                                // DataContent (Uri) -> chunk image_url or document_url, depending on MediaType
-                                string mediaType = dc.MediaType;
-                                string dataUrl = string.IsNullOrEmpty(dc.Uri) ?
-                                    // If dc.Uri, we can reconstruct "data:<mime>;base64,..." from dc.Data bytes here.
-                                    $"data:{mediaType};base64,{Convert.ToBase64String(dc.Data.ToArray())}" :
-                                    // But as we should receive a DataContent with a valid Uri & MediaType, this is just a fallback.
-                                    dc.Uri;
+                                AddUrlChunk(ref chunks, dc.MediaType, dc.Uri);
+                                break;
 
-                                bool isImage = mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
-
-                                (chunks ??= []).Add(new ChatMessageContentChunk
-                                {
-                                    Type = isImage ? "image_url" : "document_url",
-                                    ImageUrl = isImage ? dataUrl : null,
-                                    DocumentUrl = !isImage ? dataUrl : null
-                                });
+                            case UriContent uc:
+                                AddUrlChunk(ref chunks, uc.MediaType, uc.Uri.AbsoluteUri);
                                 break;
 
                             case FunctionCallContent fcc:
-                                yield return new DTOs.ChatMessage
+                                (toolCalls ??= []).Add(new()
                                 {
-                                    Role = DTOs.ChatMessage.RoleEnum.Assistant,
-                                    ToolCalls =
-                                    [
-                                        new()
-                                        {
-                                            Id = fcc.CallId,
-                                            Function = new ToolCallParameter()
-                                            {
-                                                Arguments = JsonSerializer.SerializeToNode(fcc.Arguments),
-                                                Name = fcc.Name,
-                                            }
-                                        }
-                                    ]
-                                };
+                                    Id = fcc.CallId,
+                                    Function = new ToolCallParameter()
+                                    {
+                                        Arguments = JsonSerializer.SerializeToNode(fcc.Arguments),
+                                        Name = fcc.Name,
+                                    }
+                                });
                                 break;
 
                             case FunctionResultContent frc:
@@ -209,23 +191,34 @@ namespace Mistral.SDK.Completions
                         }
                     }
 
-                    // Send the main message (text or multimodal)
-                    if (chunks is { Count: > 0 })
+                    if (toolCalls is { Count: > 0 })
                     {
-                        // optimization: if it is only a text chunk, we keep the string format (backward compatible)
-                        if (chunks.Count == 1 && chunks[0].Type == "text")
+                        yield return new DTOs.ChatMessage
                         {
-                            yield return new DTOs.ChatMessage(role, chunks[0].Text ?? string.Empty);
-                        }
-                        else
+                            Role = DTOs.ChatMessage.RoleEnum.Assistant,
+                            Content = chunks is { Count: > 0 } && chunks[0].Type == "text" ? chunks[0].Text : string.Empty,
+                            ToolCalls = toolCalls,
+                        };
+                        yield break;
+                    }
+
+                    // Send the main message (text or multimodal)
+                    if (chunks == null || chunks.Count == 0)
+                        yield break;
+
+                    // optimization: if it is only a text chunk, we keep the string format (backward compatible)
+                    if (chunks.Count == 1 && chunks[0].Type == "text")
+                    {
+                        yield return new DTOs.ChatMessage(role, chunks[0].Text ?? string.Empty);
+                    }
+                    else
+                    {
+                        yield return new DTOs.ChatMessage()
                         {
-                            yield return new DTOs.ChatMessage()
-                            {
-                                Role = role,
-                                Content = string.Empty, // kept for compatibility
-                                ContentChunks = chunks  // will be serialized as an array
-                            };
-                        }
+                            Role = role,
+                            Content = string.Empty, // kept for compatibility
+                            ContentChunks = chunks  // will be serialized as an array
+                        };
                     }
                 }
             }));
@@ -282,7 +275,6 @@ namespace Mistral.SDK.Completions
 
                     if (i + 1 < next)
                     {
-                        // (former code) request.Messages[i].Content = string.Join("\n", request.Messages.Skip(i).Take(next - i).Select(m => m.Content));
                         // When merging consecutive user messages, if one of them has ContentChunks, we merge the chunks.
                         for (int j = i + 1; j < next; j++)
                             MergeUserMessages(request.Messages[i], request.Messages[j]);
@@ -363,27 +355,42 @@ namespace Mistral.SDK.Completions
 
             static void MergeUserMessages(DTOs.ChatMessage into, DTOs.ChatMessage other)
             {
-                // If no multimodal: former logic
-                if ((into.ContentChunks is null || into.ContentChunks.Count == 0)
-                    && (other.ContentChunks is null || other.ContentChunks.Count == 0))
+                bool intoHasChunks = into.ContentChunks is { Count: > 0 };
+                bool otherHasChunks = other.ContentChunks is { Count: > 0 };
+
+                // Fast path: plain text on both sides, keep the legacy string form.
+                if (!intoHasChunks && !otherHasChunks)
                 {
                     into.Content = string.Join("\n", into.Content, other.Content);
                     return;
                 }
 
-                into.ContentChunks ??= new List<ChatMessageContentChunk>();
+                // Otherwise normalise everything to chunks so no text is lost.
+                var merged = new List<ChatMessageContentChunk>();
+                AppendAsChunks(merged, into);
+                AppendAsChunks(merged, other);
 
-                // Converts existing text content into chunks if necessary
-                if (!string.IsNullOrEmpty(into.Content) && into.ContentChunks.Count == 0)
-                    into.ContentChunks.Add(new ChatMessageContentChunk { Type = "text", Text = into.Content });
-
-                // Adds chunks from other
-                if (other.ContentChunks is { Count: > 0 })
-                    into.ContentChunks.AddRange(other.ContentChunks);
-                else if (!string.IsNullOrEmpty(other.Content))
-                    into.ContentChunks.Add(new ChatMessageContentChunk { Type = "text", Text = other.Content });
-
+                into.ContentChunks = merged;
                 into.Content = string.Empty;
+
+                static void AppendAsChunks(List<ChatMessageContentChunk> target, DTOs.ChatMessage msg)
+                {
+                    if (!string.IsNullOrEmpty(msg.Content))
+                        target.Add(new ChatMessageContentChunk("text") { Text = msg.Content });
+
+                    if (msg.ContentChunks is { Count: > 0 })
+                        target.AddRange(msg.ContentChunks);
+                }
+            }
+
+            static void AddUrlChunk(ref List<ChatMessageContentChunk> chunks, string mediaType, string url)
+            {
+                bool isImage = mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+                (chunks ??= []).Add(new ChatMessageContentChunk(isImage ? "image_url" : "document_url")
+                {
+                    ImageUrl = isImage ? url : null,
+                    DocumentUrl = !isImage ? url : null
+                });
             }
         }
 
