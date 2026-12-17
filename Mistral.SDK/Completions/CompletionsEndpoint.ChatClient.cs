@@ -67,7 +67,7 @@ namespace Mistral.SDK.Completions
                         _ => ChatFinishReason.Stop
                     };
 
-                    var update = new ChatResponseUpdate(role, choice.Delta?.Content)
+                    var update = new ChatResponseUpdate(role, [])
                     {
                         MessageId = response.Id,
                         ModelId = response.Model,
@@ -76,22 +76,8 @@ namespace Mistral.SDK.Completions
                         FinishReason = finishReason,
                     };
 
-                    if (choice.Delta?.ToolCalls is { Count: > 0 })
-                    {
-                        foreach (var toolCall in choice.Delta.ToolCalls)
-                        {
-                            Dictionary<string, object> arguments = null;
-                            if (toolCall.Function.Arguments is not null)
-                            {
-                                arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(toolCall.Function.Arguments.ToString());
-                            }
-
-                            update.Contents.Add(new FunctionCallContent(
-                                toolCall.Id,
-                                toolCall.Function.Name,
-                                arguments));
-                        }
-                    }
+                    if (choice.Delta is not null)
+                        AddMessageContents(choice.Delta, update.Contents);
 
                     yield return update;
                 }
@@ -384,37 +370,64 @@ namespace Mistral.SDK.Completions
             }
         }
 
-        private static List<AIContent> ProcessResponseContent(ChatCompletionResponse response)
+        internal static List<AIContent> ProcessResponseContent(ChatCompletionResponse response)
         {
             List<AIContent> contents = new();
 
-            foreach (var content in response.Choices)
-            {
-                if (content.Message.ToolCalls is not null)
-                {
-                    contents.Add(new TextContent(content.Message.Content));
-
-                    foreach (var toolCall in content.Message.ToolCalls)
-                    {
-                        Dictionary<string, object> arguments = null;
-                        if (toolCall.Function.Arguments is not null)
-                        {
-                            arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(toolCall.Function.Arguments.ToString());
-                        }
-
-                        contents.Add(new FunctionCallContent(
-                            toolCall.Id,
-                            toolCall.Function.Name,
-                            arguments));
-                    }
-                }
-                else
-                {
-                    contents.Add(new TextContent(content.Message.Content));
-                }
-            }
+            foreach (var choice in response.Choices)
+                AddMessageContents(choice.Message, contents);
 
             return contents;
+        }
+
+        private static void AddMessageContents(DTOs.ChatMessage message, IList<AIContent> target)
+        {
+            if (message.ContentChunks is { Count: > 0 })
+            {
+                foreach (var chunk in message.ContentChunks)
+                    AddContentFromChunk(chunk, target);
+            }
+            else if (!string.IsNullOrEmpty(message.Content))
+            {
+                target.Add(new TextContent(message.Content));
+            }
+
+            if (message.ToolCalls is { Count: > 0 })
+            {
+                foreach (var toolCall in message.ToolCalls)
+                {
+                    Dictionary<string, object> arguments = null;
+                    if (toolCall.Function.Arguments is not null)
+                    {
+                        arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(toolCall.Function.Arguments.ToString());
+                    }
+
+                    target.Add(new FunctionCallContent(
+                        toolCall.Id,
+                        toolCall.Function.Name,
+                        arguments));
+                }
+            }
+        }
+
+        private static void AddContentFromChunk(ChatMessageContentChunk chunk, IList<AIContent> target)
+        {
+            switch (chunk.Type)
+            {
+                case "thinking":
+                    var thinkingText = string.Concat(
+                        chunk.Thinking?
+                            .Where(t => t.Type == "text" && t.Text is not null)
+                            .Select(t => t.Text) ?? []);
+                    if (!string.IsNullOrEmpty(thinkingText))
+                        target.Add(new TextReasoningContent(thinkingText));
+                    break;
+
+                case "text":
+                    if (chunk.Text is not null)
+                        target.Add(new TextContent(chunk.Text));
+                    break;
+            }
         }
 
         void IDisposable.Dispose() { }
@@ -438,6 +451,4 @@ namespace Mistral.SDK.Completions
             public Dictionary<string, JsonElement> Properties { get; set; } = [];
         }
     }
-
-    
 }
