@@ -44,7 +44,8 @@ jobs:
         run: |
           dotnet test \
             --configuration "$CONFIGURATION" \
-            --no-build
+            --no-build \
+            --logger GitHubActions
         env:
           MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
 
