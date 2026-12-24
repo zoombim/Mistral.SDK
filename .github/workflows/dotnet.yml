@@ -27,3 +27,7 @@ jobs:
       run: dotnet restore
     - name: Build
       run: dotnet build --configuration "$CONFIGURATION" --no-restore
+    - name: Test
+      run: dotnet test --configuration "$CONFIGURATION" --no-build
+      env:
+        MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
