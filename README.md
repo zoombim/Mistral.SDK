@@ -99,11 +99,11 @@ var request = new ChatCompletionRequest(
 }, 
     //optional - defaults to false
     safePrompt: true, 
-    //optional - defaults to null (the model's own default is used)
+    //optional - defaults to null
     temperature: 0, 
     //optional - defaults to null
     maxTokens: 500, 
-    //optional - defaults to null (the API's own default is used)
+    //optional - defaults to null
     topP: 1, 
     //optional - defaults to null
     randomSeed: 32);
