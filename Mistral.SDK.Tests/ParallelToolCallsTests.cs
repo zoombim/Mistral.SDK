@@ -13,7 +13,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public void TestRequestEnablesParallelToolCallsByDefault()
         {
-            var request = new ChatCompletionRequest(ModelDefinitions.MistralSmall, new List<ChatMessage>());
+            ChatCompletionRequest request = new ChatCompletionRequest(ModelDefinitions.MistralSmall, new List<ChatMessage>());
 
             Assert.IsTrue(request.ParallelToolCalls);
             Assert.IsTrue(GetSerializedParallelToolCalls(JsonSerializer.Serialize(request)));
@@ -24,7 +24,7 @@ namespace Mistral.SDK.Tests
         [DataRow(false)]
         public void TestRequestUsesParallelToolCallsArgument(bool parallelToolCalls)
         {
-            var request = new ChatCompletionRequest(ModelDefinitions.MistralSmall, new List<ChatMessage>(),
+            ChatCompletionRequest request = new ChatCompletionRequest(ModelDefinitions.MistralSmall, new List<ChatMessage>(),
                 parallelToolCalls: parallelToolCalls);
 
             Assert.AreEqual(parallelToolCalls, request.ParallelToolCalls);
@@ -37,7 +37,7 @@ namespace Mistral.SDK.Tests
         [DataRow(false, false)]
         public async Task TestChatClientSendsAllowMultipleToolCalls(bool? allowMultipleToolCalls, bool expected)
         {
-            var handler = new CapturingHandler();
+            CapturingHandler handler = new CapturingHandler();
             IChatClient client = new MistralClient(new APIAuthentication("test"), new HttpClient(handler)).Completions;
 
             await client.GetResponseAsync("Hello", new ChatOptions
@@ -51,7 +51,7 @@ namespace Mistral.SDK.Tests
 
         private static bool GetSerializedParallelToolCalls(string json)
         {
-            using var document = JsonDocument.Parse(json);
+            using JsonDocument document = JsonDocument.Parse(json);
             return document.RootElement.GetProperty("parallel_tool_calls").GetBoolean();
         }
 
