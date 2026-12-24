@@ -252,7 +252,7 @@ namespace Mistral.SDK.Common
         /// <param name="callArguments">The arguments of the tool call.</param>
         internal Function CreateCall(string id, JsonNode callArguments)
         {
-            var call = (Function)MemberwiseClone();
+            Function call = (Function)MemberwiseClone();
             call.Id = id;
             call.arguments = callArguments;
             call.argumentsString = null;

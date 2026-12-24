@@ -59,13 +59,13 @@ namespace Mistral.SDK.Completions
         /// </summary>
         private static List<Common.Function> ResolveToolCalls(ChatCompletionRequest request, IEnumerable<ChatMessage> messages)
         {
-            var toolCalls = new List<Common.Function>();
-            foreach (var message in messages)
+            List<Common.Function> toolCalls = new List<Common.Function>();
+            foreach (ChatMessage message in messages)
             {
                 if (message.ToolCalls is null) continue;
-                foreach (var returnedTool in message.ToolCalls)
+                foreach (ToolCall returnedTool in message.ToolCalls)
                 {
-                    var tool = request.Tools?.FirstOrDefault(t => t.Function.Name == returnedTool.Function.Name);
+                    Common.Tool tool = request.Tools?.FirstOrDefault(t => t.Function.Name == returnedTool.Function.Name);
                     if (tool != null)
                     {
                         toolCalls.Add(tool.Function.CreateCall(returnedTool.Id, returnedTool.Function.Arguments));

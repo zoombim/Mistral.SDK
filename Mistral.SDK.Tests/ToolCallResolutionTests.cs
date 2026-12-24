@@ -19,9 +19,9 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task RepeatedCallsToSameToolAreKeptApart()
         {
-            var client = CreateClient(Completion(Call("callparis", WeatherTool, "Paris"), Call("callrome1", WeatherTool, "Rome")));
+            MistralClient client = CreateClient(Completion(Call("callparis", WeatherTool, "Paris"), Call("callrome1", WeatherTool, "Rome")));
 
-            var response = await client.Completions.GetCompletionAsync(CreateRequest());
+            ChatCompletionResponse response = await client.Completions.GetCompletionAsync(CreateRequest());
 
             AssertCalls(response.ToolCalls, ("callparis", "weather in Paris"), ("callrome1", "weather in Rome"));
         }
@@ -29,9 +29,9 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task RepeatedCallsToSameToolAreKeptApartWhenStreamedInOneChunk()
         {
-            var client = CreateClient(Stream(Chunk(Call("callparis", WeatherTool, "Paris"), Call("callrome1", WeatherTool, "Rome"))));
+            MistralClient client = CreateClient(Stream(Chunk(Call("callparis", WeatherTool, "Paris"), Call("callrome1", WeatherTool, "Rome"))));
 
-            var responses = await StreamAsync(client, CreateRequest());
+            List<ChatCompletionResponse> responses = await StreamAsync(client, CreateRequest());
 
             Assert.AreEqual(1, responses.Count);
             AssertCalls(responses[0].ToolCalls, ("callparis", "weather in Paris"), ("callrome1", "weather in Rome"));
@@ -40,10 +40,10 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task RepeatedCallsToSameToolAreKeptApartWhenStreamedInSeparateChunks()
         {
-            var client = CreateClient(Stream(Chunk(Call("callparis", WeatherTool, "Paris")), Chunk(Call("callrome1", WeatherTool, "Rome"))));
+            MistralClient client = CreateClient(Stream(Chunk(Call("callparis", WeatherTool, "Paris")), Chunk(Call("callrome1", WeatherTool, "Rome"))));
 
             // The chunks are buffered before being read, so a later chunk must not change an earlier one.
-            var responses = await StreamAsync(client, CreateRequest());
+            List<ChatCompletionResponse> responses = await StreamAsync(client, CreateRequest());
 
             AssertCalls(responses.SelectMany(r => r.ToolCalls), ("callparis", "weather in Paris"), ("callrome1", "weather in Rome"));
         }
@@ -51,13 +51,13 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task ReusingToolsInLaterRequestKeepsEarlierResponse()
         {
-            var client = CreateClient(
+            MistralClient client = CreateClient(
                 Completion(Call("callparis", WeatherTool, "Paris")),
                 Completion(Call("callrome1", WeatherTool, "Rome")));
-            var request = CreateRequest();
+            ChatCompletionRequest request = CreateRequest();
 
-            var first = await client.Completions.GetCompletionAsync(request);
-            var second = await client.Completions.GetCompletionAsync(request);
+            ChatCompletionResponse first = await client.Completions.GetCompletionAsync(request);
+            ChatCompletionResponse second = await client.Completions.GetCompletionAsync(request);
 
             AssertCalls(first.ToolCalls, ("callparis", "weather in Paris"));
             AssertCalls(second.ToolCalls, ("callrome1", "weather in Rome"));
@@ -66,17 +66,17 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task ToolCallsKeepTheDefinitionAndLeaveTheRequestUntouched()
         {
-            var client = CreateClient(Completion(Call("callparis", WeatherTool, "Paris"), Call("calltime1", TimeTool, "Rome")));
-            var request = CreateRequest();
+            MistralClient client = CreateClient(Completion(Call("callparis", WeatherTool, "Paris"), Call("calltime1", TimeTool, "Rome")));
+            ChatCompletionRequest request = CreateRequest();
 
-            var response = await client.Completions.GetCompletionAsync(request);
+            ChatCompletionResponse response = await client.Completions.GetCompletionAsync(request);
 
             AssertCalls(response.ToolCalls, ("callparis", "weather in Paris"), ("calltime1", "time in Rome"));
 
-            for (var i = 0; i < request.Tools.Count; i++)
+            for (int i = 0; i < request.Tools.Count; i++)
             {
-                var definition = request.Tools[i].Function;
-                var call = response.ToolCalls[i];
+                Common.Function definition = request.Tools[i].Function;
+                Common.Function call = response.ToolCalls[i];
 
                 Assert.AreEqual(definition.Name, call.Name);
                 Assert.AreEqual(definition.Description, call.Description);
@@ -91,9 +91,9 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task CallsToUnknownToolsAreSkipped()
         {
-            var client = CreateClient(Completion(Call("callother", "Offline_Unknown", "Paris"), Call("callrome1", WeatherTool, "Rome")));
+            MistralClient client = CreateClient(Completion(Call("callother", "Offline_Unknown", "Paris"), Call("callrome1", WeatherTool, "Rome")));
 
-            var response = await client.Completions.GetCompletionAsync(CreateRequest());
+            ChatCompletionResponse response = await client.Completions.GetCompletionAsync(CreateRequest());
 
             AssertCalls(response.ToolCalls, ("callrome1", "weather in Rome"));
         }
@@ -104,13 +104,13 @@ namespace Mistral.SDK.Tests
             IChatClient client = CreateClient(
                 Completion(Call("callparis", WeatherTool, "Paris"), Call("callrome1", WeatherTool, "Rome"))).Completions;
 
-            var response = await client.GetResponseAsync("What is the weather in Paris and Rome?", new()
+            ChatResponse response = await client.GetResponseAsync("What is the weather in Paris and Rome?", new()
             {
                 ModelId = ModelDefinitions.MistralSmall,
                 Tools = [AIFunctionFactory.Create((string city) => $"weather in {city}", WeatherTool)]
             });
 
-            var calls = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>()
+            (string, string?)[] calls = response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>()
                 .Select(c => (c.CallId, c.Arguments?["city"]?.ToString())).ToArray();
 
             CollectionAssert.AreEqual(new (string, string?)[] { ("callparis", "Paris"), ("callrome1", "Rome") }, calls);
@@ -136,8 +136,8 @@ namespace Mistral.SDK.Tests
 
         private static async Task<List<ChatCompletionResponse>> StreamAsync(MistralClient client, ChatCompletionRequest request)
         {
-            var responses = new List<ChatCompletionResponse>();
-            await foreach (var response in client.Completions.StreamCompletionAsync(request))
+            List<ChatCompletionResponse> responses = new List<ChatCompletionResponse>();
+            await foreach (ChatCompletionResponse response in client.Completions.StreamCompletionAsync(request))
             {
                 responses.Add(response);
             }
