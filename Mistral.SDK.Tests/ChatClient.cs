@@ -15,8 +15,8 @@ namespace Mistral.SDK.Tests
 
             var response = await client.GetResponseAsync(new List<ChatMessage>()
             {
-                new(ChatRole.System, "You are an expert at writing sonnets."),
-                new(ChatRole.User, "Write me a sonnet about the Statue of Liberty.")
+                new(ChatRole.System, "You answer in one short sentence."),
+                new(ChatRole.User, "Where is the Statue of Liberty?")
             }, new() { ModelId = ModelDefinitions.OpenMistral7b }).ConfigureAwait(false);
 
             Assert.IsTrue(!string.IsNullOrEmpty(response.Text));
@@ -70,8 +70,8 @@ namespace Mistral.SDK.Tests
 
             var response = await client.GetResponseAsync(new List<ChatMessage>()
             {
-                new(ChatRole.System, "You are an expert at writing sonnets."),
-                new(ChatRole.User, "Write me a sonnet about the Statue of Liberty.")
+                new(ChatRole.System, "You answer in one short sentence."),
+                new(ChatRole.User, "Where is the Statue of Liberty?")
             }, new()
             {
                 ModelId = ModelDefinitions.MistralMedium,

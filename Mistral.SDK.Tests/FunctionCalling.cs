@@ -5,9 +5,17 @@ using System.Globalization;
 namespace Mistral.SDK.Tests
 {
     [TestClass]
-    [DoNotParallelize] // the SDK keeps registered tools in a static list that is not thread-safe
     public class FunctionCalling
     {
+        // The SDK keeps registered tools in a static list that is not thread-safe, and the tests run in parallel.
+        private static readonly object ToolsLock = new();
+
+        private static List<Common.Tool> CreateTools(Func<IEnumerable<Common.Tool>> create)
+        {
+            lock (ToolsLock)
+                return create().ToList();
+        }
+
         public enum TempType
         {
             Fahrenheit,
@@ -59,10 +67,10 @@ namespace Mistral.SDK.Tests
 
             request.ToolChoice = ToolChoiceType.Auto;
 
-            request.Tools = new List<Common.Tool>
+            request.Tools = CreateTools(() => new List<Common.Tool>
             {
                 Common.Tool.GetOrCreateTool(typeof(StaticObjectTool), nameof(GetWeather), "This function returns the weather for a given location")
-            };
+            });
 
             var response = await client.Completions.GetCompletionAsync(request).ConfigureAwait(false);
 
@@ -92,10 +100,10 @@ namespace Mistral.SDK.Tests
             request.ToolChoice = ToolChoiceType.Auto;
 
             var objectInstance = new InstanceObjectTool();
-            request.Tools = new List<Common.Tool>
+            request.Tools = CreateTools(() => new List<Common.Tool>
             {
                 Common.Tool.GetOrCreateTool(objectInstance, nameof(GetWeather), "This function returns the weather for a given location")
-            };
+            });
 
             var response = await client.Completions.GetCompletionAsync(request).ConfigureAwait(false);
 
@@ -124,7 +132,7 @@ namespace Mistral.SDK.Tests
 
             request.ToolChoice = ToolChoiceType.Any;
 
-            request.Tools = new List<Common.Tool>
+            request.Tools = CreateTools(() => new List<Common.Tool>
             {
                 Common.Tool.FromFunc("ChristmasMathFunction",
                     ([FunctionParameter("word to start with", true)]string word,
@@ -135,7 +143,7 @@ namespace Mistral.SDK.Tests
                     {
                         return ((word.Length * multiplier + addition - subtraction) / divisor).ToString(CultureInfo.InvariantCulture);
                     }, "Function that can be used to determine the number of characters in a word combined with a mathematical formula")
-            };
+            });
             var responses = new List<ChatCompletionResponse>();
             await foreach (var response in client.Completions.StreamCompletionAsync(request))
             {
@@ -176,11 +184,11 @@ namespace Mistral.SDK.Tests
 
             request.ToolChoice = ToolChoiceType.Auto;
 
-            var tools = new List<Common.Tool>
+            var tools = CreateTools(() => new List<Common.Tool>
             {
                 Common.Tool.FromFunc("Get_Weather",
                     ([FunctionParameter("Location of the weather", true)]string location)=> "72 degrees and sunny")
-            };
+            });
 
 
             request.Tools = tools;
@@ -213,7 +221,7 @@ namespace Mistral.SDK.Tests
             request.Temperature = 0.0m;
             request.ToolChoice = ToolChoiceType.Auto;
 
-            request.Tools = Common.Tool.GetAllAvailableTools(includeDefaults: false, forceUpdate: true, clearCache: true).ToList();
+            request.Tools = CreateTools(() => Common.Tool.GetAllAvailableTools(includeDefaults: false, forceUpdate: true, clearCache: true));
 
             var response = await client.Completions.GetCompletionAsync(request).ConfigureAwait(false);
 
@@ -242,7 +250,7 @@ namespace Mistral.SDK.Tests
 
             request.ToolChoice = ToolChoiceType.Auto;
 
-            request.Tools = Common.Tool.GetAllAvailableTools(includeDefaults: false, forceUpdate: true, clearCache: true).ToList();
+            request.Tools = CreateTools(() => Common.Tool.GetAllAvailableTools(includeDefaults: false, forceUpdate: true, clearCache: true));
 
             var response = await client.Completions.GetCompletionAsync(request).ConfigureAwait(false);
 
@@ -271,7 +279,7 @@ namespace Mistral.SDK.Tests
 
             request.ToolChoice = ToolChoiceType.Auto;
 
-            request.Tools = new List<Common.Tool>
+            request.Tools = CreateTools(() => new List<Common.Tool>
             {
                 Common.Tool.FromFunc("ChristmasMathFunction",
                     ([FunctionParameter("word to start with", true)]string word,
@@ -282,7 +290,7 @@ namespace Mistral.SDK.Tests
                     {
                         return ((word.Length * multiplier + addition - subtraction) / divisor).ToString(CultureInfo.InvariantCulture);
                     }, "Function that can be used to determine the number of characters in a word combined with a mathematical formula")
-            };
+            });
 
             var response = await client.Completions.GetCompletionAsync(request).ConfigureAwait(false);
 
@@ -312,14 +320,14 @@ namespace Mistral.SDK.Tests
 
             request.ToolChoice = ToolChoiceType.Any;
 
-            request.Tools = new List<Common.Tool>
+            request.Tools = CreateTools(() => new List<Common.Tool>
             {
                 Common.Tool.FromFunc("Hat_Determiner",
                     ([FunctionParameter("Is it cold outside", true)]bool isItCold)=>
                     {
                         return "no";
                     }, "Determines whether you should wear a heat based on whether it's cold outside.")
-            };
+            });
 
             var response = await client.Completions.GetCompletionAsync(request).ConfigureAwait(false);
 
