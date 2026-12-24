@@ -40,6 +40,16 @@ jobs:
             --no-restore \
             -p:Version="$VERSION"
 
+      - name: Test
+        run: |
+          dotnet test \
+            --configuration "$CONFIGURATION" \
+            --no-build \
+            --logger GitHubActions \
+            --logger "console;verbosity=normal"
+        env:
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+
       - name: Pack
         run: |
           dotnet pack \

@@ -22,8 +22,8 @@ public class Parallel
         {
             var request = new ChatCompletionRequest(ModelDefinitions.OpenMistral7b, new List<ChatMessage>()
             {
-                new ChatMessage(ChatMessage.RoleEnum.System, "You are an expert at writing sonnets."),
-                new ChatMessage(ChatMessage.RoleEnum.User, "Write me a sonnet about the Statue of Liberty.")
+                new ChatMessage(ChatMessage.RoleEnum.System, "You answer in one short sentence."),
+                new ChatMessage(ChatMessage.RoleEnum.User, "Where is the Statue of Liberty?")
             });
             var response = await client.Completions.GetCompletionAsync(request).ConfigureAwait(false);
         });
