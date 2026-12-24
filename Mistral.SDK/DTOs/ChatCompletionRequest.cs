@@ -124,9 +124,11 @@ namespace Mistral.SDK.DTOs
         private List<Common.Tool> ToolsForMistral => Tools?.ToList();
 
         /// <summary>
-        /// Controls reasoning behavior. Use "high" to enable full thinking traces, "none" to disable.
-        /// Only supported on mistral-small-latest and mistral-medium-3-5 (adjustable reasoning).
+        /// Controls how much the model reasons before answering, e.g. "high" for full thinking traces or "none" to disable them.
+        /// When <c>null</c>, the field is omitted and the model's default applies.
         /// </summary>
+        /// <remarks>Only applies to models with adjustable reasoning, and the accepted values vary by model.
+        /// See https://docs.mistral.ai/capabilities/reasoning</remarks>
         [JsonPropertyName("reasoning_effort")]
         public string ReasoningEffort { get; set; }
     }
