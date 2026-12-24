@@ -16,22 +16,21 @@ namespace Mistral.SDK.DTOs
         /// </summary>
         /// <param name="model">ID of the model to use. You can use the [List Available Models](/api#operation/listModels) API to see all of your available models, or see our [Model overview](/models) for model descriptions.  (required).</param>
         /// <param name="messages">The prompt(s) to generate completions for, encoded as a list of dict with role and content. The first prompt role should be &#x60;user&#x60; or &#x60;system&#x60;.  (required).</param>
-        /// <param name="temperature">What sampling temperature to use, between 0.0 and 1.0. Higher values like 0.8 will make the output more random, while lower values like 0.2 will make it more focused and deterministic.  We generally recommend altering this or &#x60;top_p&#x60; but not both.  (default to 0.7M).</param>
-        /// <param name="topP">Nucleus sampling, where the model considers the results of the tokens with &#x60;top_p&#x60; probability mass. So 0.1 means only the tokens comprising the top 10% probability mass are considered.  We generally recommend altering this or &#x60;temperature&#x60; but not both.  (default to 1M).</param>
+        /// <param name="temperature">What sampling temperature to use, between 0.0 and 1.0. Higher values like 0.8 will make the output more random, while lower values like 0.2 will make it more focused and deterministic.  We generally recommend altering this or &#x60;top_p&#x60; but not both.  If null, it is omitted from the request and the API uses the default of the target model.  (default to null).</param>
+        /// <param name="topP">Nucleus sampling, where the model considers the results of the tokens with &#x60;top_p&#x60; probability mass. So 0.1 means only the tokens comprising the top 10% probability mass are considered.  We generally recommend altering this or &#x60;temperature&#x60; but not both.  If null, it is omitted from the request and the API uses its own default.  (default to null).</param>
         /// <param name="maxTokens">The maximum number of tokens to generate in the completion.  The token count of your prompt plus &#x60;max_tokens&#x60; cannot exceed the model&#39;s context length.  .</param>
         /// <param name="stream">Whether to stream back partial progress. If set, tokens will be sent as data-only server-sent events as they become available, with the stream terminated by a data: [DONE] message. Otherwise, the server will hold the request open until the timeout or until completion, with the response containing the full result as JSON.  (default to false).</param>
         /// <param name="parallelToolCalls">Whether to enable parallel function calling during tool use.  (default to true).</param>
         /// <param name="safePrompt">Whether to inject a safety prompt before all conversations.  (default to false).</param>
         /// <param name="randomSeed">The seed to use for random sampling. If set, different calls will generate deterministic results. .</param>
         /// <param name="responseFormat">The response format needed If set, the API will be forced to return the data in this mode</param>
-        public ChatCompletionRequest(string model = default(string), List<ChatMessage> messages = default(List<ChatMessage>), decimal? temperature = 0.7M, decimal? topP = 1M, int? maxTokens = default(int?), bool? stream = false, bool parallelToolCalls = true, bool safePrompt = false, int? randomSeed = default(int?), ResponseFormat responseFormat = default)
+        public ChatCompletionRequest(string model = default(string), List<ChatMessage> messages = default(List<ChatMessage>), decimal? temperature = default(decimal?), decimal? topP = default(decimal?), int? maxTokens = default(int?), bool? stream = false, bool parallelToolCalls = true, bool safePrompt = false, int? randomSeed = default(int?), ResponseFormat responseFormat = default)
         {
             this.Model = model;
             this.Messages = messages;
-            // use default value if no "temperature" provided
-            this.Temperature = temperature ?? 0.7M;
-            // use default value if no "topP" provided
-            this.TopP = topP ?? 1M;
+            // left null when not provided, so the field is omitted and the API applies the model's own default
+            this.Temperature = temperature;
+            this.TopP = topP;
             this.MaxTokens = maxTokens;
             // use default value if no "stream" provided
             this.Stream = stream ?? false;
