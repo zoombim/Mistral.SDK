@@ -5,6 +5,7 @@ using System.Globalization;
 namespace Mistral.SDK.Tests
 {
     [TestClass]
+    [DoNotParallelize] // the SDK keeps registered tools in a static list that is not thread-safe
     public class FunctionCalling
     {
         public enum TempType
