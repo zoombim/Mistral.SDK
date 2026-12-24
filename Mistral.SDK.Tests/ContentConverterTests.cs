@@ -261,7 +261,7 @@ namespace Mistral.SDK.Tests
                 ]
             }";
 
-            var message = JsonSerializer.Deserialize<ChatMessage>(json, MistralClient.JsonSerializationOptions);
+            ChatMessage? message = JsonSerializer.Deserialize<ChatMessage>(json, MistralClient.JsonSerializationOptions);
 
             Assert.AreEqual(@"{""result"": ""hello world""}", message.Content);
             Assert.AreEqual(2, message.ContentChunks.Count);
@@ -270,12 +270,12 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task TestMergedUserMessagesDoNotRepeatChunkText()
         {
-            var chunked = JsonSerializer.Deserialize<ChatMessage>(
+            ChatMessage? chunked = JsonSerializer.Deserialize<ChatMessage>(
                 @"{ ""role"": ""user"", ""content"": [ { ""type"": ""text"", ""text"": ""first question"" } ] }",
                 MistralClient.JsonSerializationOptions);
 
-            var handler = new CapturingHandler();
-            using var httpClient = new HttpClient(handler);
+            CapturingHandler handler = new CapturingHandler();
+            using HttpClient httpClient = new HttpClient(handler);
             IChatClient client = new MistralClient(new APIAuthentication("test-key"), httpClient).Completions;
 
             await client.GetResponseAsync("second question", new ChatOptions
@@ -284,8 +284,8 @@ namespace Mistral.SDK.Tests
                 RawRepresentationFactory = _ => new ChatCompletionRequest { Messages = [chunked] }
             });
 
-            using var request = JsonDocument.Parse(handler.RequestBody);
-            var texts = request.RootElement.GetProperty("messages")[0].GetProperty("content")
+            using JsonDocument request = JsonDocument.Parse(handler.RequestBody);
+            List<string?> texts = request.RootElement.GetProperty("messages")[0].GetProperty("content")
                 .EnumerateArray().Select(c => c.GetProperty("text").GetString()).ToList();
 
             CollectionAssert.AreEqual(new[] { "first question", "second question" }, texts);
