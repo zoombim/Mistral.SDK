@@ -5,6 +5,7 @@ on:
     types: [published]
 
 env:
+  CONFIGURATION: Release
   VERSION: ${{ github.event.release.tag_name }}
 
 jobs:
@@ -35,14 +36,14 @@ jobs:
       - name: Build
         run: |
           dotnet build \
-            --configuration Release \
+            --configuration "$CONFIGURATION" \
             --no-restore \
             -p:Version="$VERSION"
 
       - name: Pack
         run: |
           dotnet pack \
-            --configuration Release \
+            --configuration "$CONFIGURATION" \
             --no-build \
             --no-restore \
             --output ./artifacts \
