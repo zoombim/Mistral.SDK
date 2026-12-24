@@ -211,14 +211,14 @@ namespace Mistral.SDK.Completions
                 }
 
                 // System messages should be at the beginning and consolidated into one message.
-                var systemMessages = request.Messages.Where(m => m.Role == DTOs.ChatMessage.RoleEnum.System).ToList();
+                List<DTOs.ChatMessage> systemMessages = request.Messages.Where(m => m.Role == DTOs.ChatMessage.RoleEnum.System).ToList();
                 if (systemMessages.Any(m => m.ContentChunks is { Count: > 0 } || !string.IsNullOrWhiteSpace(m.Content)))
                 {
-                    var systemMessage = new DTOs.ChatMessage(DTOs.ChatMessage.RoleEnum.System, systemMessages[0].Content)
+                    DTOs.ChatMessage systemMessage = new DTOs.ChatMessage(DTOs.ChatMessage.RoleEnum.System, systemMessages[0].Content)
                     {
                         ContentChunks = systemMessages[0].ContentChunks
                     };
-                    foreach (var other in systemMessages.Skip(1))
+                    foreach (DTOs.ChatMessage other in systemMessages.Skip(1))
                         MergeMessages(systemMessage, other);
 
                     request.Messages.RemoveAll(m => m.Role == DTOs.ChatMessage.RoleEnum.System);

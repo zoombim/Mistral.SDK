@@ -9,7 +9,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task TestSystemMessageWithSeveralPartsIsKeptNextToInstructions()
         {
-            var messages = await SendAsync("instructions",
+            List<JsonElement> messages = await SendAsync("instructions",
                 new(ChatRole.System, [new TextContent("part one"), new TextContent("part two")]),
                 new(ChatRole.User, "question"));
 
@@ -24,7 +24,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task TestSingleTextSystemMessagesAreJoinedIntoOneString()
         {
-            var messages = await SendAsync("instructions",
+            List<JsonElement> messages = await SendAsync("instructions",
                 new(ChatRole.User, "question"),
                 new(ChatRole.System, "late system message"));
 
@@ -36,8 +36,8 @@ namespace Mistral.SDK.Tests
 
         private static async Task<List<JsonElement>> SendAsync(string instructions, params ChatMessage[] messages)
         {
-            var handler = new CapturingHandler();
-            using var httpClient = new HttpClient(handler);
+            CapturingHandler handler = new CapturingHandler();
+            using HttpClient httpClient = new HttpClient(handler);
             IChatClient client = new MistralClient(new APIAuthentication("test-key"), httpClient).Completions;
 
             await client.GetResponseAsync(messages, new ChatOptions { ModelId = ModelDefinitions.MistralSmall, Instructions = instructions });
