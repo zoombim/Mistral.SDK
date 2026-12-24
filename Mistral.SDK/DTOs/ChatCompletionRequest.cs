@@ -28,7 +28,6 @@ namespace Mistral.SDK.DTOs
         {
             this.Model = model;
             this.Messages = messages;
-            // left null when not provided, so the field is omitted and the API applies the model's own default
             this.Temperature = temperature;
             this.TopP = topP;
             this.MaxTokens = maxTokens;
