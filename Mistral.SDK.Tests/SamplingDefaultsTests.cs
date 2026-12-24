@@ -15,7 +15,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task UnsetValuesAreOmitted()
         {
-            var body = await SendAsync(new ChatCompletionRequest("test-model", UserMessage()));
+            JsonElement body = await SendAsync(new ChatCompletionRequest("test-model", UserMessage()));
 
             AssertOmitted(body, "temperature");
             AssertOmitted(body, "top_p");
@@ -24,7 +24,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task ExplicitNullsAreOmitted()
         {
-            var body = await SendAsync(new ChatCompletionRequest("test-model", UserMessage(), temperature: null, topP: null));
+            JsonElement body = await SendAsync(new ChatCompletionRequest("test-model", UserMessage(), temperature: null, topP: null));
 
             AssertOmitted(body, "temperature");
             AssertOmitted(body, "top_p");
@@ -33,7 +33,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task ConstructorValuesAreSent()
         {
-            var body = await SendAsync(new ChatCompletionRequest("test-model", UserMessage(), temperature: 0m, topP: 0.5m));
+            JsonElement body = await SendAsync(new ChatCompletionRequest("test-model", UserMessage(), temperature: 0m, topP: 0.5m));
 
             Assert.AreEqual(0m, body.GetProperty("temperature").GetDecimal());
             Assert.AreEqual(0.5m, body.GetProperty("top_p").GetDecimal());
@@ -42,7 +42,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task ChatClientOmitsUnsetValues()
         {
-            var body = await SendAsync(new ChatOptions { ModelId = "test-model" });
+            JsonElement body = await SendAsync(new ChatOptions { ModelId = "test-model" });
 
             AssertOmitted(body, "temperature");
             AssertOmitted(body, "top_p");
@@ -51,7 +51,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task ChatClientSendsChatOptionsValues()
         {
-            var body = await SendAsync(new ChatOptions { ModelId = "test-model", Temperature = 0f, TopP = 0.5f });
+            JsonElement body = await SendAsync(new ChatOptions { ModelId = "test-model", Temperature = 0f, TopP = 0.5f });
 
             Assert.AreEqual(0m, body.GetProperty("temperature").GetDecimal());
             Assert.AreEqual(0.5m, body.GetProperty("top_p").GetDecimal());
@@ -60,7 +60,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task ChatClientSendsChatOptionsValuesWithRawRepresentationFactory()
         {
-            var body = await SendAsync(new ChatOptions
+            JsonElement body = await SendAsync(new ChatOptions
             {
                 ModelId = "test-model",
                 Temperature = 0f,
@@ -76,7 +76,7 @@ namespace Mistral.SDK.Tests
         [TestMethod]
         public async Task RawRepresentationValuesTakePrecedenceOverChatOptions()
         {
-            var body = await SendAsync(new ChatOptions
+            JsonElement body = await SendAsync(new ChatOptions
             {
                 ModelId = "test-model",
                 Temperature = 0f,
@@ -92,9 +92,9 @@ namespace Mistral.SDK.Tests
 
         private static async Task<JsonElement> SendAsync(ChatCompletionRequest request)
         {
-            using var handler = new CapturingHandler();
-            using var httpClient = new HttpClient(handler);
-            using var client = new MistralClient(new APIAuthentication("test-key"), httpClient);
+            using CapturingHandler handler = new CapturingHandler();
+            using HttpClient httpClient = new HttpClient(handler);
+            using MistralClient client = new MistralClient(new APIAuthentication("test-key"), httpClient);
 
             await client.Completions.GetCompletionAsync(request);
 
@@ -103,9 +103,9 @@ namespace Mistral.SDK.Tests
 
         private static async Task<JsonElement> SendAsync(ChatOptions options)
         {
-            using var handler = new CapturingHandler();
-            using var httpClient = new HttpClient(handler);
-            using var client = new MistralClient(new APIAuthentication("test-key"), httpClient);
+            using CapturingHandler handler = new CapturingHandler();
+            using HttpClient httpClient = new HttpClient(handler);
+            using MistralClient client = new MistralClient(new APIAuthentication("test-key"), httpClient);
 
             IChatClient chatClient = client.Completions;
             await chatClient.GetResponseAsync("Hello", options);
@@ -114,7 +114,7 @@ namespace Mistral.SDK.Tests
         }
 
         private static void AssertOmitted(JsonElement body, string propertyName) =>
-            Assert.IsFalse(body.TryGetProperty(propertyName, out var value), $"Expected {propertyName} to be omitted, but it was {value}.");
+            Assert.IsFalse(body.TryGetProperty(propertyName, out JsonElement value), $"Expected {propertyName} to be omitted, but it was {value}.");
 
         private sealed class CapturingHandler : HttpMessageHandler
         {
