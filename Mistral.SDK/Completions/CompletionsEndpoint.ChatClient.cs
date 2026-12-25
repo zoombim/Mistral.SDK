@@ -7,8 +7,8 @@ using System.Threading;
 using Microsoft.Extensions.AI;
 using Mistral.SDK.Converters;
 using Mistral.SDK.DTOs;
-using System.Text.Json.Serialization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Mistral.SDK.Completions
@@ -320,7 +320,7 @@ namespace Mistral.SDK.Completions
                     .Select(f => new Common.Tool(new Common.Function(
                         f.Name,
                         f.Description,
-                        JsonSerializer.SerializeToNode(JsonSerializer.Deserialize<FunctionParameters>(f.JsonSchema)))))
+                        ToFunctionParameters(f.JsonSchema))))
                     .ToList();
             }
 
@@ -466,16 +466,28 @@ namespace Mistral.SDK.Completions
 
         private ChatClientMetadata _metadata;
 
-        private sealed class FunctionParameters
+        /// <summary>
+        /// Copies the JSON schema of a tool and adds the members that Mistral expects when they are missing.
+        /// </summary>
+        internal static JsonObject ToFunctionParameters(JsonElement schema)
         {
-            [JsonPropertyName("type")]
-            public string Type { get; set; } = "object";
+            JsonObject parameters = new()
+            {
+                ["type"] = "object",
+                ["required"] = new JsonArray(),
+                ["properties"] = new JsonObject(),
+            };
 
-            [JsonPropertyName("required")]
-            public List<string> Required { get; set; } = [];
+            foreach (JsonProperty member in schema.EnumerateObject())
+            {
+                // Mistral puts the schema in the prompt as text, where $schema only costs tokens.
+                if (member.Name != "$schema")
+                {
+                    parameters[member.Name] = JsonSerializer.SerializeToNode(member.Value);
+                }
+            }
 
-            [JsonPropertyName("properties")]
-            public Dictionary<string, JsonElement> Properties { get; set; } = [];
+            return parameters;
         }
     }
 }
