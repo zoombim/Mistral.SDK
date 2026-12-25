@@ -16,7 +16,7 @@ namespace Mistral.SDK.Completions
     public partial class CompletionsEndpoint : IChatClient
     {
         private const string DefaultSchemaName = "response_schema";
-        private const string ToolsBeforeJsonInstruction = "First call the tools to get all the information you need. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
+        private const string ToolsBeforeJsonInstruction = "If you need information that you do not have, call the tools to get it first. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
 
         private static readonly Regex s_validFunctionCallIdRegex = new("^[a-zA-Z0-9]{9}$");
 

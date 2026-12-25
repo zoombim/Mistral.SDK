@@ -12,7 +12,7 @@ namespace Mistral.SDK.Tests
     {
         private const string Ministral = "ministral-8b-latest";
 
-        private const string ToolsBeforeJsonInstruction = "First call the tools to get all the information you need. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
+        private const string ToolsBeforeJsonInstruction = "If you need information that you do not have, call the tools to get it first. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
 
         // Reasoning models also spend these tokens on thinking.
         private const int MaxOutputTokens = 4096;
