@@ -212,7 +212,12 @@ namespace Mistral.SDK.Completions
                 }
 
                 // System messages should be at the beginning and consolidated into one message.
-                string systemMessage = string.Join("\n", request.Messages.Where(m => m.Role == DTOs.ChatMessage.RoleEnum.System).Select(m => m.Content));
+                // A message with several parts keeps its text in ContentChunks, so the text is taken from there.
+                string systemMessage = string.Join("\n", request.Messages
+                    .Where(m => m.Role == DTOs.ChatMessage.RoleEnum.System)
+                    .Select(m => m.ContentChunks is { Count: > 0 }
+                        ? string.Join("\n", m.ContentChunks.Where(c => c.Type == "text").Select(c => c.Text))
+                        : m.Content));
                 if (!string.IsNullOrWhiteSpace(systemMessage))
                 {
                     request.Messages.RemoveAll(m => m.Role == DTOs.ChatMessage.RoleEnum.System);
