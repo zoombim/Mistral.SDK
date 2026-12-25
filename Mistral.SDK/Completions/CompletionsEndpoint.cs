@@ -26,11 +26,14 @@ namespace Mistral.SDK.Completions
         /// </summary>
         /// <param name="request"></param>
         /// <param name="cancellationToken"></param>
+        /// <exception cref="HttpRequestException">Thrown if the request fails, or if Mistral ends the generation with an error.</exception>
         public async Task<ChatCompletionResponse> GetCompletionAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default)
         {
             request.Stream = false;
 
             var response = await HttpRequest(Url, HttpMethod.Post, request, cancellationToken).ConfigureAwait(false);
+
+            ThrowIfGenerationFailed(response);
 
             response.ToolCalls = ResolveToolCalls(request, response.Choices.Select(c => c.Message));
 
@@ -42,14 +45,30 @@ namespace Mistral.SDK.Completions
         /// </summary>
         /// <param name="request"></param>
         /// <param name="cancellationToken"></param>
+        /// <exception cref="HttpRequestException">Thrown if the request fails, or if Mistral ends the generation with an error. The chunks before the error are still returned.</exception>
         public async IAsyncEnumerable<ChatCompletionResponse> StreamCompletionAsync(ChatCompletionRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             request.Stream = true;
             await foreach (var result in HttpStreamingRequest(Url, HttpMethod.Post, request, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
             {
+                ThrowIfGenerationFailed(result);
+
                 result.Choices.First().Delta.Role = ChatMessage.RoleEnum.Assistant;
                 result.ToolCalls = ResolveToolCalls(request, result.Choices.Select(c => c.Delta));
                 yield return result;
+            }
+        }
+
+        /// <summary>
+        /// Mistral can end a generation with an error in a response with HTTP status 200. What was written is not a complete answer,
+        /// so this is reported in the same way as an internal server error (HTTP 500).
+        /// </summary>
+        private static void ThrowIfGenerationFailed(ChatCompletionResponse response)
+        {
+            if (response.Choices.Any(c => c.FinishReason == Choice.FinishReasonEnum.Error))
+            {
+                throw new HttpRequestException(
+                    $"Mistral ended the generation with an error (finish_reason \"error\", model {response.Model}, response {response.Id}), which can happen occasionally. Please retry your request.");
             }
         }
 
