@@ -265,11 +265,12 @@ namespace Mistral.SDK.Completions
                 }
 
                 // Tool messages must be followed by an assistant message if there's anything next.
+                // The results of parallel tool calls are tool messages in a row and have to stay together.
                 for (int i = 0; i < request.Messages.Count; i++)
                 {
                     if (request.Messages[i].Role == DTOs.ChatMessage.RoleEnum.Tool &&
                         i + 1 < request.Messages.Count &&
-                        request.Messages[i + 1].Role != DTOs.ChatMessage.RoleEnum.Assistant)
+                        request.Messages[i + 1].Role is not (DTOs.ChatMessage.RoleEnum.Assistant or DTOs.ChatMessage.RoleEnum.Tool))
                     {
                         request.Messages.Insert(i + 1, new DTOs.ChatMessage(DTOs.ChatMessage.RoleEnum.Assistant, EmptyMessage));
                     }

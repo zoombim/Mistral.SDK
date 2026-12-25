@@ -33,6 +33,7 @@ namespace Mistral.SDK.DTOs
             this.MaxTokens = maxTokens;
             // use default value if no "stream" provided
             this.Stream = stream ?? false;
+            this.ParallelToolCalls = parallelToolCalls;
             this.SafePrompt = safePrompt;
             this.RandomSeed = randomSeed;
             this.ResponseFormat = responseFormat;
