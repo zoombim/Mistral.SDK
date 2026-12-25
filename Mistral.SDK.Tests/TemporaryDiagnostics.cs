@@ -17,7 +17,7 @@ namespace Mistral.SDK.Tests
         private const string FormSchema = @"{""type"":""object"",""properties"":{""name"":{""type"":[""string"",""null""]},""age"":{""type"":[""number"",""null""],""format"":""double""},""bornAt"":{""type"":[""string"",""null""],""format"":""date-time""},""active"":{""type"":[""boolean"",""null""]},""address"":{""type"":[""object"",""null""],""properties"":{""street"":{""type"":[""string"",""null""]},""city"":{""type"":[""string"",""null""]}},""required"":[""street"",""city""],""additionalProperties"":false},""skills"":{""type"":[""array"",""null""],""items"":{""type"":[""string"",""null""]}}},""required"":[""name"",""age"",""bornAt"",""active"",""address"",""skills""],""additionalProperties"":false}";
         private const string OrderSchema = @"{""type"":""object"",""properties"":{""orderNumber"":{""type"":[""string"",""null""]},""customer"":{""type"":[""string"",""null""]},""status"":{""type"":""string"",""enum"":[""Open"",""Shipped"",""Cancelled"",""""]},""deliveryDate"":{""type"":[""string"",""null""],""format"":""date-time""},""total"":{""type"":[""number"",""null""],""format"":""double""}},""required"":[""orderNumber"",""customer"",""status"",""deliveryDate"",""total""],""additionalProperties"":false}";
         private const string IfNeededInstruction = "If you need information that you do not have, call the tools to get it first. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
-        private const string Instruction = "First call the tools to get all the information you need. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
+        private const string Instruction = "If you need information that you do not have, call the tools to get it first. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
         private const string AnswerTool = "submit_answer";
         private const string Employee = @"{""name"":""Alice Jansen"",""age"":47,""bornAt"":""1979-03-14T00:00:00Z"",""active"":true,""street"":""Oudegracht 1"",""city"":""Utrecht"",""skills"":[""C#"",""SQL""]}";
         private const string Order = @"{""number"":""10-553"",""status"":""Shipped"",""deliveryDate"":""2027-01-04T00:00:00Z"",""total"":129.95}";
@@ -47,7 +47,7 @@ Rules:
 
         private enum Way { ToolsOnly, Instruction, IfNeeded, AnswerTool, SecondRequest }
 
-        private enum Scenario { Form, Order, NoToolNeeded }
+        private enum Scenario { Form, Order, NoToolNeeded, Chained }
 
         private sealed record Variant(Way Way, string Model, int Runs, string? Effort, Scenario Scenario)
         {
@@ -63,18 +63,17 @@ Rules:
             const string Small = "mistral-small-2603";
 
             List<Variant> variants = [];
-            foreach (Way way in new[] { Way.ToolsOnly, Way.Instruction, Way.IfNeeded, Way.AnswerTool })
+            const string Ministral = "ministral-8b-latest";
+            foreach (Scenario scenario in new[] { Scenario.Form, Scenario.Chained })
             {
-                foreach (Scenario scenario in new[] { Scenario.Order, Scenario.NoToolNeeded })
-                {
-                    variants.Add(new Variant(way, Small, 10, null, scenario));
-                    variants.Add(new Variant(way, Small, 6, "high", scenario));
-                    variants.Add(new Variant(way, Large, 5, null, scenario));
-                }
+                variants.Add(new Variant(Way.Instruction, Small, 10, null, scenario));
+                variants.Add(new Variant(Way.Instruction, Small, 8, "high", scenario));
+                variants.Add(new Variant(Way.Instruction, Large, 6, null, scenario));
+                variants.Add(new Variant(Way.Instruction, Ministral, 6, null, scenario));
             }
 
             // Interleaved, so that a slow or limited moment of the API does not hit one variant only.
-            Dictionary<string, SemaphoreSlim> gates = new() { [Large] = new(6), [Small] = new(5) };
+            Dictionary<string, SemaphoreSlim> gates = new() { [Large] = new(6), [Small] = new(5), [Ministral] = new(4) };
             Result[] results = await Task.WhenAll(Enumerable.Range(0, 10)
                 .SelectMany(run => variants.Where(variant => run < variant.Runs))
                 .Select(async variant =>
@@ -131,7 +130,7 @@ Rules:
                     .UseFunctionInvocation(configure: invocation => invocation.MaximumIterationsPerRequest = 5)
                     .Build();
 
-                using JsonDocument schema = JsonDocument.Parse(variant.Scenario == Scenario.Form ? FormSchema : OrderSchema);
+                using JsonDocument schema = JsonDocument.Parse(variant.Scenario is Scenario.Form or Scenario.Chained ? FormSchema : OrderSchema);
                 ChatOptions options = new()
                 {
                     ModelId = variant.Model,
@@ -140,7 +139,13 @@ Rules:
                     RawRepresentationFactory = _ => new ChatCompletionRequest { ReasoningEffort = variant.Effort },
                     ResponseFormat = ChatResponseFormat.ForJsonSchema(schema.RootElement.Clone()),
                     Tools = variant.Scenario == Scenario.Form
-                        ? [AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("8315") ? Employee : "Not found"; }, "Employee", "")]
+                        ? variant.Scenario == Scenario.Chained
+                            ?
+                            [
+                                AIFunctionFactory.Create((string name) => { lock (calls) calls.Add("id"); return "P-8315"; }, "EmployeeNumber", ""),
+                                AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("8315") ? Employee : "Not found"; }, "Employee", "")
+                            ]
+                            : [AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("8315") ? Employee : "Not found"; }, "Employee", "")]
                         :
                         [
                             AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("553") ? Order : "Not found"; }, "Order", ""),
@@ -148,14 +153,14 @@ Rules:
                         ]
                 };
 
-                ChatMessage[] messages = [new ChatMessage(ChatRole.User, Prompt + (variant.Scenario == Scenario.Form ? FormTask : variant.Scenario == Scenario.Order ? OrderTask : CompleteTask))];
+                ChatMessage[] messages = [new ChatMessage(ChatRole.User, Prompt + (variant.Scenario is Scenario.Form or Scenario.Chained ? (variant.Scenario == Scenario.Chained ? FormTask.Replace("P-8315", "Alice Jansen") : FormTask) : variant.Scenario == Scenario.Order ? OrderTask : CompleteTask))];
                 ChatResponse response = await client.GetStreamingResponseAsync(messages, options).ToChatResponseAsync();
 
                 string sequence = string.Join(",", calls);
                 called = calls.Count > 0;
-                expected = sequence == (variant.Scenario == Scenario.NoToolNeeded ? "" : "tool");
+                expected = sequence == (variant.Scenario == Scenario.NoToolNeeded ? "" : variant.Scenario == Scenario.Chained ? "id,tool" : "tool");
                 string text = response.Messages.Last().Text;
-                string problem = variant.Way == Way.ToolsOnly ? (text.Contains(variant.Scenario == Scenario.Form ? "47" : "129") ? "" : "NO ANSWER") : Check(text, variant.Scenario);
+                string problem = variant.Way == Way.ToolsOnly ? (text.Contains(variant.Scenario is Scenario.Form or Scenario.Chained ? "47" : "129") ? "" : "NO ANSWER") : Check(text, variant.Scenario);
                 answered = problem == "";
                 verdict = answered && expected ? "OK" : $"{(answered ? "EXTRA CALLS" : problem)}, calls {sequence}";
             }
@@ -173,9 +178,9 @@ Rules:
             {
                 using JsonDocument answer = JsonDocument.Parse(text);
                 JsonElement root = answer.RootElement;
-                JsonElement value = root.GetProperty(scenario == Scenario.Form ? "age" : "total");
+                JsonElement value = root.GetProperty(scenario is Scenario.Form or Scenario.Chained ? "age" : "total");
                 return value.ValueKind == JsonValueKind.Null ? "NULLS " + Shorten(text, 260)
-                    : value.GetDouble() != (scenario == Scenario.Form ? 47 : 129.95) ? "MADE UP " + Shorten(text, 260)
+                    : value.GetDouble() != (scenario is Scenario.Form or Scenario.Chained ? 47 : 129.95) ? "MADE UP " + Shorten(text, 260)
                     : "";
             }
             catch (Exception e)
@@ -232,7 +237,7 @@ Rules:
                     case Way.AnswerTool:
                         body.Remove("response_format");
                         body["tool_choice"] = "any";
-                        body["tools"]!.AsArray().Add(JsonNode.Parse(@"{""type"":""function"",""function"":{""name"":""" + AnswerTool + @""",""description"":""Submits the final answer."",""strict"":true,""parameters"":" + (variant.Scenario == Scenario.Form ? FormSchema : OrderSchema) + "}}"));
+                        body["tools"]!.AsArray().Add(JsonNode.Parse(@"{""type"":""function"",""function"":{""name"":""" + AnswerTool + @""",""description"":""Submits the final answer."",""strict"":true,""parameters"":" + (variant.Scenario is Scenario.Form or Scenario.Chained ? FormSchema : OrderSchema) + "}}"));
                         break;
                 }
 
