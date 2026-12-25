@@ -14,6 +14,13 @@ namespace Mistral.SDK.DTOs
         [JsonPropertyName("type")]
         public string Type { get; set; }
 
+        /// <summary>
+        /// The position of the call in the reply. Shows which call a fragment belongs to when a call is streamed in several chunks.
+        /// </summary>
+        [JsonPropertyName("index")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? Index { get; set; }
+
         [JsonPropertyName("function")]
         public ToolCallParameter Function { get; set; }
     }

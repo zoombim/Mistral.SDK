@@ -9,6 +9,7 @@ using Mistral.SDK.Converters;
 using Mistral.SDK.DTOs;
 using System.Text.Json.Serialization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 
 namespace Mistral.SDK.Completions
@@ -50,8 +51,13 @@ namespace Mistral.SDK.Completions
         async IAsyncEnumerable<ChatResponseUpdate> IChatClient.GetStreamingResponseAsync(
             IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            ToolCallCollector toolCalls = new();
+            ChatCompletionResponse lastResponse = null;
+
             await foreach (var response in StreamCompletionAsync(CreateRequest(messages, options), cancellationToken).ConfigureAwait(false))
             {
+                lastResponse = response;
+
                 foreach (var choice in response.Choices)
                 {
                     ChatRole role = choice.Delta?.Role switch
@@ -80,6 +86,9 @@ namespace Mistral.SDK.Completions
                     if (choice.Delta is not null)
                         AddMessageContents(choice.Delta, update.Contents);
 
+                    foreach (AIContent toolCall in toolCalls.Add(choice))
+                        update.Contents.Add(toolCall);
+
                     yield return update;
                 }
 
@@ -101,6 +110,16 @@ namespace Mistral.SDK.Completions
                         ResponseId = response.Id,
                     };
                 }
+            }
+
+            if (toolCalls.GetUnfinished() is { Count: > 0 } unfinished)
+            {
+                yield return new ChatResponseUpdate(ChatRole.Assistant, unfinished)
+                {
+                    MessageId = lastResponse.Id,
+                    ModelId = lastResponse.Model,
+                    ResponseId = lastResponse.Id,
+                };
             }
         }
 
@@ -171,7 +190,7 @@ namespace Mistral.SDK.Completions
                                     Id = fcc.CallId,
                                     Function = new ToolCallParameter()
                                     {
-                                        Arguments = JsonSerializer.SerializeToNode(fcc.Arguments),
+                                        Arguments = JsonSerializer.SerializeToNode(fcc.Arguments) ?? new JsonObject(), // required by Mistral
                                         Name = fcc.Name,
                                     }
                                 });
@@ -402,7 +421,10 @@ namespace Mistral.SDK.Completions
             List<AIContent> contents = new();
 
             foreach (var choice in response.Choices)
+            {
                 AddMessageContents(choice.Message, contents);
+                contents.AddRange(ToolCallCollector.GetToolCalls(choice));
+            }
 
             return contents;
         }
@@ -417,23 +439,6 @@ namespace Mistral.SDK.Completions
             else if (!string.IsNullOrEmpty(message.Content))
             {
                 target.Add(new TextContent(message.Content));
-            }
-
-            if (message.ToolCalls is { Count: > 0 })
-            {
-                foreach (var toolCall in message.ToolCalls)
-                {
-                    Dictionary<string, object> arguments = null;
-                    if (toolCall.Function.Arguments is not null)
-                    {
-                        arguments = JsonSerializer.Deserialize<Dictionary<string, object>>(toolCall.Function.Arguments.ToString());
-                    }
-
-                    target.Add(new FunctionCallContent(
-                        toolCall.Id,
-                        toolCall.Function.Name,
-                        arguments));
-                }
             }
         }
 
