@@ -21,7 +21,7 @@ namespace Mistral.SDK.Tests
         {
             StubHandler handler = new StubHandler(Completion("Half an ans", "error"));
 
-            HttpRequestException exception = await Assert.ThrowsExactlyAsync<HttpRequestException>(
+            GenerationFailedException exception = await Assert.ThrowsExactlyAsync<GenerationFailedException>(
                 () => CreateClient(handler).Completions.GetCompletionAsync(CreateRequest()));
 
             AssertError(exception, handler);
@@ -33,7 +33,7 @@ namespace Mistral.SDK.Tests
             StubHandler handler = new StubHandler(Completion("Half an ans", "error"));
             IChatClient client = CreateClient(handler).Completions;
 
-            HttpRequestException exception = await Assert.ThrowsExactlyAsync<HttpRequestException>(
+            GenerationFailedException exception = await Assert.ThrowsExactlyAsync<GenerationFailedException>(
                 () => client.GetResponseAsync("Hello", new ChatOptions { ModelId = Model }));
 
             AssertError(exception, handler);
@@ -46,7 +46,7 @@ namespace Mistral.SDK.Tests
             MistralClient client = CreateClient(handler);
             List<string> texts = new List<string>();
 
-            HttpRequestException exception = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
+            GenerationFailedException exception = await Assert.ThrowsExactlyAsync<GenerationFailedException>(async () =>
             {
                 await foreach (ChatCompletionResponse response in client.Completions.StreamCompletionAsync(CreateRequest()))
                 {
@@ -65,7 +65,7 @@ namespace Mistral.SDK.Tests
             IChatClient client = CreateClient(handler).Completions;
             List<string> texts = new List<string>();
 
-            HttpRequestException exception = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
+            GenerationFailedException exception = await Assert.ThrowsExactlyAsync<GenerationFailedException>(async () =>
             {
                 await foreach (ChatResponseUpdate update in client.GetStreamingResponseAsync("Hello", new ChatOptions { ModelId = Model }))
                 {
@@ -84,7 +84,7 @@ namespace Mistral.SDK.Tests
             MistralClient client = CreateClient(handler);
             int received = 0;
 
-            HttpRequestException exception = await Assert.ThrowsExactlyAsync<HttpRequestException>(async () =>
+            GenerationFailedException exception = await Assert.ThrowsExactlyAsync<GenerationFailedException>(async () =>
             {
                 await foreach (ChatCompletionResponse response in client.Completions.StreamCompletionAsync(CreateRequest()))
                 {
@@ -96,12 +96,15 @@ namespace Mistral.SDK.Tests
             AssertError(exception, handler);
         }
 
-        private static void AssertError(HttpRequestException exception, StubHandler handler)
+        private static void AssertError(GenerationFailedException exception, StubHandler handler)
         {
             StringAssert.Contains(exception.Message, "Mistral ended the generation with an error");
             StringAssert.Contains(exception.Message, Model);
             StringAssert.Contains(exception.Message, ResponseId);
             StringAssert.Contains(exception.Message, "Please retry your request");
+
+            // Callers that catch the exception of a failed request must still get this one.
+            Assert.IsInstanceOfType<HttpRequestException>(exception);
 
             // The caller decides whether to retry, so the SDK must not repeat the request itself.
             Assert.AreEqual(1, handler.RequestCount);
