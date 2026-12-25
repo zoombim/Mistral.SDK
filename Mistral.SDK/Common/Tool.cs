@@ -104,6 +104,11 @@ namespace Mistral.SDK.Common
         public async Task<T> InvokeFunctionAsync<T>(CancellationToken cancellationToken = default)
             => await Function.InvokeAsync<T>(cancellationToken).ConfigureAwait(false);
 
+        /// <summary>
+        /// Guards <see cref="toolCache"/> and <see cref="createdTools"/>.
+        /// </summary>
+        private static readonly object toolCacheLock = new();
+
         private static readonly List<Tool> toolCache = new()
         {
             Retrieval,
@@ -111,13 +116,25 @@ namespace Mistral.SDK.Common
         };
 
         /// <summary>
+        /// The tools made by GetOrCreateTool and FromFunc, which are part of the tool cache too.
+        /// Only the last one per name is kept: these tools are often made per request, and keeping them all would keep the state of every request alive.
+        /// </summary>
+        private static readonly Dictionary<string, Tool> createdTools = new();
+
+        private static IEnumerable<Tool> KnownTools => toolCache.Concat(createdTools.Values);
+
+        /// <summary>
         /// Clears the tool cache of all previously registered tools.
         /// </summary>
         public static void ClearRegisteredTools()
         {
-            toolCache.Clear();
-            toolCache.Add(CodeInterpreter);
-            toolCache.Add(Retrieval);
+            lock (toolCacheLock)
+            {
+                createdTools.Clear();
+                toolCache.Clear();
+                toolCache.Add(CodeInterpreter);
+                toolCache.Add(Retrieval);
+            }
         }
 
         /// <summary>
@@ -126,10 +143,15 @@ namespace Mistral.SDK.Common
         /// <param name="tool">The tool to check.</param>
         /// <returns>True, if the tool is already registered in the tool cache.</returns>
         public static bool IsToolRegistered(Tool tool)
-            => toolCache.Any(knownTool =>
-                knownTool.Type == "function" &&
-                knownTool.Function.Name == tool.Function.Name &&
-                ReferenceEquals(knownTool.Function.Instance, tool.Function.Instance));
+        {
+            lock (toolCacheLock)
+            {
+                return KnownTools.Any(knownTool =>
+                    knownTool.Type == "function" &&
+                    knownTool.Function.Name == tool.Function.Name &&
+                    ReferenceEquals(knownTool.Function.Instance, tool.Function.Instance));
+            }
+        }
 
         /// <summary>
         /// Tries to register a tool into the Tool cache.
@@ -138,34 +160,43 @@ namespace Mistral.SDK.Common
         /// <returns>True, if the tool was added to the cache.</returns>
         public static bool TryRegisterTool(Tool tool)
         {
-            if (IsToolRegistered(tool))
+            lock (toolCacheLock)
             {
-                return false;
-            }
+                if (IsToolRegistered(tool))
+                {
+                    return false;
+                }
 
-            if (tool.Type != "function")
-            {
-                throw new InvalidOperationException("Only function tools can be registered.");
-            }
+                if (tool.Type != "function")
+                {
+                    throw new InvalidOperationException("Only function tools can be registered.");
+                }
 
-            toolCache.Add(tool);
-            return true;
-
-        }
-
-        private static bool TryGetTool(string name, object instance, out Tool tool)
-        {
-            foreach (var knownTool in toolCache.Where(knownTool =>
-                         knownTool.Type == "function" &&
-                         knownTool.Function.Name == name &&
-                         ReferenceEquals(knownTool, instance)))
-            {
-                tool = knownTool;
+                toolCache.Add(tool);
                 return true;
             }
+        }
 
-            tool = null;
-            return false;
+        /// <summary>
+        /// Returns the last tool created with this name if it is the same one, and otherwise creates a tool that takes its place in the cache.
+        /// </summary>
+        private static Tool GetOrAddTool(string name, string description, MethodInfo method, object instance)
+        {
+            lock (toolCacheLock)
+            {
+                // Lambdas of one scope share their instance, so the method has to be compared as well.
+                if (createdTools.TryGetValue(name, out Tool tool) &&
+                    tool.Function.MethodInfo == method &&
+                    tool.Function.Description == description &&
+                    ReferenceEquals(tool.Function.Instance, instance))
+                {
+                    return tool;
+                }
+
+                tool = new Tool(new Function(name, description, method, instance));
+                createdTools[name] = tool;
+                return tool;
+            }
         }
 
         private static IEnumerable<Type> GetAssemblyTypes(Assembly assembly)
@@ -190,7 +221,8 @@ namespace Mistral.SDK.Common
         /// Gets a list of all available tools.
         /// </summary>
         /// <remarks>
-        /// This method will scan all assemblies for static methods decorated with the <see cref="FunctionAttribute"/>.
+        /// This method will scan all assemblies for static methods decorated with the <see cref="FunctionAttribute"/>.<br/>
+        /// Of the tools with the same name made by GetOrCreateTool or FromFunc, only the last one is listed.
         /// </remarks>
         /// <param name="includeDefaults">Optional, Whether to include the default tools (Retrieval and CodeInterpreter).</param>
         /// <param name="forceUpdate">Optional, Whether to force an update of the tool cache.</param>
@@ -198,45 +230,56 @@ namespace Mistral.SDK.Common
         /// <returns>A list of all available tools.</returns>
         public static IReadOnlyList<Tool> GetAllAvailableTools(bool includeDefaults = true, bool forceUpdate = false, bool clearCache = false)
         {
-            if (clearCache)
+            lock (toolCacheLock)
             {
-                ClearRegisteredTools();
+                if (clearCache)
+                {
+                    ClearRegisteredTools();
+                }
+
+                if (!forceUpdate && KnownTools.Any(tool => tool.Type == "function"))
+                {
+                    return ListKnownTools(includeDefaults);
+                }
             }
 
-            if (forceUpdate || toolCache.All(tool => tool.Type != "function"))
-            {
-                var tools = new List<Tool>();
-                tools.AddRange(
-                    from assembly in AppDomain.CurrentDomain.GetAssemblies()
-                    from type in GetAssemblyTypes(assembly)
-                    from method in type.GetMethods()
-                    where method.IsStatic
-                    let functionAttribute = method.GetCustomAttribute<FunctionAttribute>()
-                    where functionAttribute != null
-                    let name = $"{type.FullName}.{method.Name}".Replace('.', '_')
-                    let description = functionAttribute.Description
-                    select new Function(name, description, method)
-                    into function
-                    select new Tool(function));
+            // Scanning is slow, so it is done outside the lock.
+            List<Tool> tools = new();
+            tools.AddRange(
+                from assembly in AppDomain.CurrentDomain.GetAssemblies()
+                from type in GetAssemblyTypes(assembly)
+                from method in type.GetMethods()
+                where method.IsStatic
+                let functionAttribute = method.GetCustomAttribute<FunctionAttribute>()
+                where functionAttribute != null
+                let name = $"{type.FullName}.{method.Name}".Replace('.', '_')
+                let description = functionAttribute.Description
+                select new Function(name, description, method)
+                into function
+                select new Tool(function));
 
-                foreach (var newTool in tools.Where(tool =>
-                             !toolCache.Any(knownTool =>
+            lock (toolCacheLock)
+            {
+                foreach (Tool newTool in tools.Where(tool =>
+                             !KnownTools.Any(knownTool =>
                                  knownTool.Type == "function" && knownTool.Function.Name == tool.Function.Name && knownTool.Function.Instance == null)))
                 {
                     toolCache.Add(newTool);
                 }
-            }
 
-            return !includeDefaults
-                ? toolCache.Where(tool => tool.Type == "function").ToList()
-                : toolCache;
+                return ListKnownTools(includeDefaults);
+            }
         }
+
+        private static List<Tool> ListKnownTools(bool includeDefaults)
+            => KnownTools.Where(tool => includeDefaults || tool.Type == "function").ToList();
 
         /// <summary>
         /// Get or create a tool from a static method.
         /// </summary>
         /// <remarks>
         /// If the tool already exists, it will be returned. Otherwise, a new tool will be created.<br/>
+        /// Only the last tool created per name is kept in the tool cache.<br/>
         /// The method doesn't need to be decorated with the <see cref="FunctionAttribute"/>.<br/>
         /// </remarks>
         /// <param name="type">The type containing the static method.</param>
@@ -255,14 +298,7 @@ namespace Mistral.SDK.Common
 
             var functionName = $"{type.FullName}.{method.Name}".Replace('.', '_').Replace("+", "__");
 
-            if (TryGetTool(functionName, null, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(new Function(functionName, description ?? string.Empty, method));
-            toolCache.Add(tool);
-            return tool;
+            return GetOrAddTool(functionName, description ?? string.Empty, method, null);
         }
 
         /// <summary>
@@ -270,6 +306,7 @@ namespace Mistral.SDK.Common
         /// </summary>
         /// <remarks>
         /// If the tool already exists, it will be returned. Otherwise, a new tool will be created.<br/>
+        /// Only the last tool created per name is kept in the tool cache.<br/>
         /// The method doesn't need to be decorated with the <see cref="FunctionAttribute"/>.<br/>
         /// </remarks>
         /// <param name="instance">The instance of the object containing the method.</param>
@@ -284,164 +321,49 @@ namespace Mistral.SDK.Common
 
             var functionName = $"{type.FullName}.{method.Name}".Replace('.', '_').Replace("+", "__"); ;
 
-            if (TryGetTool(functionName, instance, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(new Function(functionName, description ?? string.Empty, method, instance));
-            toolCache.Add(tool);
-            return tool;
+            return GetOrAddTool(functionName, description ?? string.Empty, method, instance);
         }
 
         #region Func<,> Overloads
 
         public static Tool FromFunc<TResult>(string name, Func<TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, TResult>(string name, Func<T1, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, TResult>(string name, Func<T1, T2, TResult> function,
             string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, TResult>(string name, Func<T1, T2, T3, TResult> function,
             string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, T4, TResult>(string name, Func<T1, T2, T3, T4, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, T4, T5, TResult>(string name, Func<T1, T2, T3, T4, T5, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, T4, T5, T6, TResult>(string name, Func<T1, T2, T3, T4, T5, T6, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, T4, T5, T6, T7, TResult>(string name, Func<T1, T2, T3, T4, T5, T6, T7, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, T4, T5, T6, T7, T8, TResult>(string name, Func<T1, T2, T3, T4, T5, T6, T7, T8, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, T4, T5, T6, T7, T8, T9, TResult>(string name, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         public static Tool FromFunc<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, TResult>(string name, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
 
         public static Tool FromFunc<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, TResult>(string name, Func<T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11, TResult> function, string description = null)
-        {
-            if (TryGetTool(name, function, out var tool))
-            {
-                return tool;
-            }
-
-            tool = new Tool(Function.FromFunc(name, function, description));
-            toolCache.Add(tool);
-            return tool;
-        }
+            => GetOrAddTool(name, description, function.Method, function.Target);
 
         #endregion Func<,> Overloads
     }
