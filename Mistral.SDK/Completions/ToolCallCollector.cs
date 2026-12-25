@@ -27,12 +27,14 @@ namespace Mistral.SDK.Completions
             List<CollectedCall> calls = [];
             foreach (ToolCall toolCall in choice.Message.ToolCalls ?? [])
             {
+                if (toolCall is null) continue;
+
                 CollectedCall call = new(choice.Index);
                 call.Append(toolCall);
                 calls.Add(call);
             }
 
-            return ToContents(calls, choice.FinishReason);
+            return ToContents(calls, IsCutOff(choice));
         }
 
         /// <summary>
@@ -43,6 +45,8 @@ namespace Mistral.SDK.Completions
         {
             foreach (ToolCall fragment in choice.Delta?.ToolCalls ?? [])
             {
+                if (fragment is null) continue;
+
                 CollectedCall call = FindPendingCall(choice.Index, fragment);
                 if (call is null)
                 {
@@ -58,25 +62,30 @@ namespace Mistral.SDK.Completions
 
             List<CollectedCall> finished = _pending.FindAll(c => c.ChoiceIndex == choice.Index);
             _pending.RemoveAll(c => c.ChoiceIndex == choice.Index);
-            return ToContents(finished, choice.FinishReason);
+            return ToContents(finished, IsCutOff(choice));
         }
 
         /// <summary>
         /// Returns the tool calls of choices that were not finished when the stream ended.
         /// </summary>
-        public List<AIContent> GetUnfinished() => ToContents(_pending, finishReason: null);
+        public List<AIContent> GetUnfinished() => ToContents(_pending, isCutOff: true);
+
+        private static bool IsCutOff(Choice choice) =>
+            choice.FinishReason is Choice.FinishReasonEnum.Length or Choice.FinishReasonEnum.ModelLength;
 
         /// <summary>
         /// Finds the call that a fragment continues. Returns null when the fragment starts a new call.
         /// </summary>
         private CollectedCall FindPendingCall(int choiceIndex, ToolCall fragment)
         {
+            List<CollectedCall> calls = _pending.FindAll(c => c.ChoiceIndex == choiceIndex);
+
             string id = GetId(fragment);
-            if (id is not null && _pending.FindLast(c => c.ChoiceIndex == choiceIndex && c.Id == id) is { } sameId)
+            if (id is not null && calls.FindLast(c => c.Id == id) is { } sameId)
                 return sameId;
 
-            CollectedCall latest = _pending.FindLast(c =>
-                c.ChoiceIndex == choiceIndex && (fragment.Index is null || c.Index == fragment.Index));
+            CollectedCall latest = calls.FindLast(c => fragment.Index is null || c.Index == fragment.Index)
+                ?? calls.FindLast(c => c.Index is null);
 
             bool isNewCall = latest is null ||
                 (id is not null && latest.Id is not null) ||
@@ -86,10 +95,8 @@ namespace Mistral.SDK.Completions
         }
 
         /// <exception cref="JsonException">Thrown if the reply is complete, but the arguments of a call are not valid.</exception>
-        private static List<AIContent> ToContents(List<CollectedCall> calls, Choice.FinishReasonEnum? finishReason)
+        private static List<AIContent> ToContents(List<CollectedCall> calls, bool isCutOff)
         {
-            bool isCutOff = finishReason is null or Choice.FinishReasonEnum.Length or Choice.FinishReasonEnum.ModelLength;
-
             List<AIContent> contents = [];
             foreach (CollectedCall call in calls)
             {
@@ -123,7 +130,7 @@ namespace Mistral.SDK.Completions
                     continue;
                 }
 
-                // Mistral only accepts ids of nine letters or digits.
+                // A new id gets the format that Mistral accepts in requests: nine letters or digits.
                 string id = call.Id ?? Guid.NewGuid().ToString("N").Substring(0, 9);
                 contents.Add(new FunctionCallContent(id, call.Name, arguments ?? []));
             }

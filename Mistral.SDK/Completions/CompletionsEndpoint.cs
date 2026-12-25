@@ -66,7 +66,7 @@ namespace Mistral.SDK.Completions
                 foreach (ToolCall returnedTool in message.ToolCalls)
                 {
                     // Later fragments of a call that is streamed in several chunks have no name.
-                    if (string.IsNullOrEmpty(returnedTool.Function?.Name)) continue;
+                    if (string.IsNullOrEmpty(returnedTool?.Function?.Name)) continue;
                     Common.Tool tool = request.Tools?.FirstOrDefault(t => t.Function.Name == returnedTool.Function.Name);
                     if (tool != null)
                     {

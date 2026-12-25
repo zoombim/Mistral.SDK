@@ -48,35 +48,40 @@ namespace Mistral.SDK.Tests
         [DataRow(" ", null)]
         [DataRow("null", null)]
         [DataRow("callparis", null)]
-        public async Task CallSplitInTwo(string? laterId, int? index)
+        [DataRow(null, 0, "")] // GLM sends an empty name in later fragments
+        [DataRow(null, null, "")]
+        public async Task CallSplitInTwo(string? laterId, int? index, string? laterName = null)
         {
             await AssertCalls(
                 [
                     Chunk(null, Call("callparis", Weather, @"{""city"": """, index)),
-                    Chunk(null, Call(laterId, null, @"Paris""}", index)),
+                    Chunk(null, Call(laterId, laterName, @"Paris""}", index)),
                     Chunk("tool_calls")
                 ],
                 ("callparis", Weather, "Paris"));
         }
 
         [TestMethod]
-        [DataRow(0)]
-        [DataRow(null)]
-        public async Task CallSplitInManyPieces(int? index)
+        [DataRow(0, null)]
+        [DataRow(null, null)]
+        [DataRow(0, "")]
+        [DataRow(null, "")]
+        public async Task CallSplitInManyPieces(int? index, string? laterName)
         {
             const string Arguments = @"{ ""city"": ""Paris"" }";
 
             await AssertCalls(
                 [
                     Chunk(null, Call("callparis", Weather, "", index)),
-                    .. Arguments.Take(Arguments.Length - 1).Select(c => Chunk(null, Call(null, null, c.ToString(), index))),
-                    Chunk("tool_calls", Call(null, null, "}", index))
+                    .. Arguments.Take(Arguments.Length - 1).Select(c => Chunk(null, Call(null, laterName, c.ToString(), index))),
+                    Chunk("tool_calls", Call(null, laterName, "}", index))
                 ],
                 ("callparis", Weather, "Paris"));
         }
 
         [TestMethod]
         [DataRow(0, 1)]
+        [DataRow(0, 0)]
         [DataRow(null, null)]
         public async Task TwoSplitCallsOneAfterTheOther(int? firstIndex, int? secondIndex)
         {
@@ -116,6 +121,30 @@ namespace Mistral.SDK.Tests
                     Chunk(null, Call("callparis", null, @"""Paris""}", index)),
                     Chunk(null, Call("callrome1", null, @"""Rome""}", index)),
                     Chunk("tool_calls")
+                ],
+                ("callparis", Weather, "Paris"), ("callrome1", Time, "Rome"));
+        }
+
+        [TestMethod]
+        [DataRow(null, 0)]
+        [DataRow(0, null)]
+        public async Task IndexInOnlyOneOfTheFragments(int? firstIndex, int? laterIndex)
+        {
+            await AssertCalls(
+                [
+                    Chunk(null, Call("callparis", Weather, "", firstIndex)),
+                    Chunk("tool_calls", Call(null, null, @"{""city"":""Paris""}", laterIndex))
+                ],
+                ("callparis", Weather, "Paris"));
+        }
+
+        [TestMethod]
+        public async Task SameIndexWinsOverLaterCallWithoutIndex()
+        {
+            await AssertCalls(
+                [
+                    Chunk(null, Call("callparis", Weather, @"{""city"":", 0), Call("callrome1", Time, @"{""city"":""Rome""}")),
+                    Chunk("tool_calls", Call(null, null, @"""Paris""}", 0))
                 ],
                 ("callparis", Weather, "Paris"), ("callrome1", Time, "Rome"));
         }
@@ -250,6 +279,34 @@ namespace Mistral.SDK.Tests
         }
 
         [TestMethod]
+        public async Task CutOffCallDoesNotRun()
+        {
+            int runs = 0;
+            StubHandler handler = new(Stream(
+                Chunk(null, Call("callparis", Weather, @"{""city"": ""Pa", 0)),
+                Chunk("length")));
+
+            await CreateInvokingClient(handler)
+                .GetStreamingResponseAsync("How is the weather?", CreateOptions(_ => { runs++; return ""; }))
+                .ToChatResponseAsync();
+
+            Assert.AreEqual(0, runs);
+            Assert.AreEqual(1, handler.RequestBodies.Count);
+        }
+
+        /// <summary>
+        /// A reply that is not streamed arrives as a whole, so a missing finish reason does not mean that it was cut off.
+        /// </summary>
+        [TestMethod]
+        public async Task MissingFinishReasonWithoutStreamingIsNotCutOff()
+        {
+            ChatResponse response = await GetResponseAsync(null, Call("calltime1", Time, ""));
+            Assert.AreEqual("calltime1", response.Messages.SelectMany(m => m.Contents).OfType<FunctionCallContent>().Single().CallId);
+
+            await Assert.ThrowsExactlyAsync<JsonException>(() => GetResponseAsync(null, Call("callparis", Weather, @"{""city"": ""Pa")));
+        }
+
+        [TestMethod]
         public async Task CallsPendingAtTheEndOfTheStreamAreReturnedInLastUpdate()
         {
             List<ChatResponseUpdate> updates = await StreamAsync(
@@ -324,6 +381,7 @@ namespace Mistral.SDK.Tests
         {
             string[] toolCalls =
             [
+                "null",
                 @"{ ""id"": ""nofunctio"" }",
                 @"{ ""id"": ""emptyname"", ""function"": { ""name"": """", ""arguments"": ""{"" } }",
                 @"{ ""id"": ""noname123"", ""function"": { ""arguments"": ""{}"" } }",
@@ -381,11 +439,38 @@ namespace Mistral.SDK.Tests
         }
 
         [TestMethod]
+        public async Task CallWithoutArgumentsIsInvokedOnceAndSentBack()
+        {
+            int runs = 0;
+            StubHandler handler = new(
+                Stream(Chunk("tool_calls", Call("calltime1", Time, "", 0))),
+                Stream(TextChunk("It is noon."), Chunk("stop")));
+
+            await CreateInvokingClient(handler).GetStreamingResponseAsync("What time is it?", new ChatOptions
+            {
+                ModelId = ModelDefinitions.MistralSmall,
+                Tools = [AIFunctionFactory.Create(() => { runs++; return "12:00"; }, Time)]
+            }).ToChatResponseAsync();
+
+            Assert.AreEqual(1, runs);
+            Assert.AreEqual(2, handler.RequestBodies.Count);
+            JsonElement function = GetMessages(handler.RequestBodies[1])[1].GetProperty("tool_calls")[0].GetProperty("function");
+            Assert.AreEqual("{}", function.GetProperty("arguments").GetRawText());
+        }
+
+        [TestMethod]
+        public void IndexIsLeftOutWhenNull()
+        {
+            Assert.IsFalse(JsonSerializer.Serialize(new ToolCall()).Contains(@"""index"""));
+            StringAssert.Contains(JsonSerializer.Serialize(new ToolCall { Index = 1 }), @"""index"":1");
+        }
+
+        [TestMethod]
         public async Task RawStreamAcceptsFragmentsWithoutFunctionOrName()
         {
             MistralClient client = new(new APIAuthentication("test"), new HttpClient(new StubHandler(Stream(
                 Chunk(null, Call("callparis", Weather, @"{""city"":", 0)),
-                Chunk(null, @"{ ""index"": 0 }"),
+                Chunk(null, @"{ ""index"": 0 }", "null"),
                 Chunk("tool_calls", Call(null, null, @"""Paris""}", 0))))));
             ChatCompletionRequest request = new(ModelDefinitions.MistralSmall, [new(DTOs.ChatMessage.RoleEnum.User, "How is the weather?")])
             {
@@ -421,7 +506,7 @@ namespace Mistral.SDK.Tests
             return updates;
         }
 
-        private static Task<ChatResponse> GetResponseAsync(string finishReason, params string[] toolCalls) =>
+        private static Task<ChatResponse> GetResponseAsync(string? finishReason, params string[] toolCalls) =>
             CreateClient(new StubHandler(Completion(finishReason, toolCalls))).GetResponseAsync("How is the weather?");
 
         private static ChatOptions CreateOptions(Func<string, string> getWeather) => new()
@@ -463,7 +548,7 @@ namespace Mistral.SDK.Tests
 
         private static string Chunk(string? finishReason, string content, string[] toolCalls) => Reply("delta", finishReason, content, toolCalls);
 
-        private static string Completion(string finishReason, params string[] toolCalls) => Reply("message", finishReason, @"""""", toolCalls);
+        private static string Completion(string? finishReason, params string[] toolCalls) => Reply("message", finishReason, @"""""", toolCalls);
 
         private static string Reply(string message, string? finishReason, string content, string[] toolCalls) =>
             @"{""id"":""test123"",""model"":""mistral-small-latest"",""choices"":[{""index"":0," +
