@@ -78,48 +78,32 @@ namespace Mistral.SDK.Tests
         }
 
         /// <summary>
-        /// Temporary: shows in the CI log how the API answers to each level. Replaced by a stable test before the merge.
+        /// Models accept different levels, and that changes over time. A known level that the model does not support is a
+        /// 400 (BadRequest), but a name that Mistral does not know is a 422 (UnprocessableEntity), which fails this test.
         /// </summary>
         [TestMethod]
-        public async Task ProbeEffortsOnMistral()
+        [DataRow(ReasoningEffort.None)]
+        [DataRow(ReasoningEffort.Low)]
+        [DataRow(ReasoningEffort.Medium)]
+        [DataRow(ReasoningEffort.High)]
+        [DataRow(ReasoningEffort.ExtraHigh)]
+        public async Task TestMistralKnowsEffort(ReasoningEffort effort)
         {
             IChatClient client = new MistralClient().Completions;
-            StringBuilder report = new();
 
-            foreach ((string model, string? effort) in new (string, string?)[]
+            try
             {
-                (ModelDefinitions.MistralSmall, null),
-                (ModelDefinitions.MistralSmall, "none"),
-                (ModelDefinitions.MistralSmall, "low"),
-                (ModelDefinitions.MistralSmall, "medium"),
-                (ModelDefinitions.MistralSmall, "high"),
-                (ModelDefinitions.MistralSmall, "xhigh"),
-                (ModelDefinitions.MistralSmall, "not-a-level"),
-                ("ministral-8b-latest", "high")
-            })
-            {
-                string outcome;
-                try
+                await client.GetResponseAsync("Reply with OK.", new ChatOptions
                 {
-                    ChatResponse response = await client.GetResponseAsync("What is 17 * 23?", new ChatOptions
-                    {
-                        ModelId = model,
-                        MaxOutputTokens = 2048,
-                        RawRepresentationFactory = _ => new ChatCompletionRequest { ReasoningEffort = effort }
-                    });
-                    int thinking = response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Sum(c => c.Text.Length);
-                    outcome = $"accepted by {response.ModelId}, thinking {thinking} chars, output tokens {response.Usage?.OutputTokenCount}";
-                }
-                catch (HttpRequestException e)
-                {
-                    outcome = "rejected: " + e.Message.ReplaceLineEndings(" ");
-                }
-
-                report.AppendLine($"PROBE {model} {effort ?? "(unset)"}: {outcome}");
-                await Task.Delay(1000);
+                    ModelId = ModelDefinitions.MistralSmall,
+                    MaxOutputTokens = 256,
+                    Reasoning = new ReasoningOptions { Effort = effort }
+                });
             }
-
-            Assert.Fail(Environment.NewLine + report);
+            catch (HttpRequestException e) when (e.Message.Contains("BadRequest") && e.Message.Contains("reasoning_effort"))
+            {
+                // The model does not support this level, but Mistral knows its name.
+            }
         }
 
         private static async Task<JsonElement> GetSentBody(ChatOptions? options, bool streaming)
