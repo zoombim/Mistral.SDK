@@ -2,6 +2,8 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text;
 using System.Threading.Tasks;
 using System.Threading;
 using Microsoft.Extensions.AI;
@@ -15,7 +17,7 @@ namespace Mistral.SDK.Completions
 {
     public partial class CompletionsEndpoint : IChatClient
     {
-        private static readonly Regex s_validFunctionCallIdRegex = new("^[a-zA-Z0-9]{9}$");
+        private static readonly Regex s_validFunctionCallIdRegex = new(@"^[a-zA-Z0-9]{9}\z");
 
         async Task<ChatResponse> IChatClient.GetResponseAsync(
             IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, ChatOptions options, CancellationToken cancellationToken)
@@ -240,25 +242,36 @@ namespace Mistral.SDK.Completions
                     request.Messages.Insert(0, new(DTOs.ChatMessage.RoleEnum.System, systemMessage));
                 }
 
-                // Function call IDs must be in a very specific format, nine [a-zA-Z0-9] characters.
-                // If any aren't, remove them.
+                // Function call IDs must be in a very specific format, nine [a-zA-Z0-9] characters. Other models use other
+                // formats, so those IDs are converted. Calls and results without an ID are paired by their order.
+                // The messages can belong to the caller, so copies are changed.
+                int callsWithoutId = 0;
+                int resultsWithoutId = 0;
                 for (int i = 0; i < request.Messages.Count; i++)
                 {
-                    var m = request.Messages[i];
-                    if (m.ToolCallId is not null && !s_validFunctionCallIdRegex.IsMatch(m.ToolCallId))
+                    DTOs.ChatMessage m = request.Messages[i];
+                    if (m.Role == DTOs.ChatMessage.RoleEnum.Tool)
                     {
-                        request.Messages[i] = null;
+                        DTOs.ChatMessage copy = m.Clone();
+                        copy.ToolCallId = ToValidFunctionCallId(m.ToolCallId, ref resultsWithoutId);
+                        copy.Name = m.Name == m.ToolCallId ? copy.ToolCallId : m.Name;
+                        request.Messages[i] = copy;
                     }
                     else if (m.ToolCalls is { Count: > 0 })
                     {
-                        m.ToolCalls.RemoveAll(static tc => !s_validFunctionCallIdRegex.IsMatch(tc.Id));
-                        if (m.ToolCalls.Count == 0)
+                        resultsWithoutId = callsWithoutId;
+
+                        DTOs.ChatMessage copy = m.Clone();
+                        copy.ToolCalls = [];
+                        foreach (ToolCall toolCall in m.ToolCalls)
                         {
-                            request.Messages[i] = null;
+                            ToolCall toolCallCopy = toolCall.Clone();
+                            toolCallCopy.Id = ToValidFunctionCallId(toolCall.Id, ref callsWithoutId);
+                            copy.ToolCalls.Add(toolCallCopy);
                         }
+                        request.Messages[i] = copy;
                     }
                 }
-                request.Messages.RemoveAll(static m => m is null);
 
                 // User messages should be consolidated so that two user messages don't appear in a row.
                 for (int i = 0; i < request.Messages.Count - 1; i++)
@@ -395,6 +408,29 @@ namespace Mistral.SDK.Completions
                     DocumentUrl = !isImage ? url : null
                 });
             }
+        }
+
+        /// <summary>
+        /// Returns a valid ID as it is. Any other ID becomes nine characters taken from its hash, so that a call and its
+        /// result stay paired and the history is the same on every turn.
+        /// </summary>
+        private static string ToValidFunctionCallId(string id, ref int missingIds)
+        {
+            // Mistral uses the text "null" for a call without an ID.
+            if (string.IsNullOrWhiteSpace(id) || id == "null")
+            {
+                id = $"missing id {missingIds++}";
+            }
+            else if (s_validFunctionCallIdRegex.IsMatch(id))
+            {
+                return id;
+            }
+
+            const string Characters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+            using SHA256 sha256 = SHA256.Create();
+            byte[] hash = sha256.ComputeHash(Encoding.UTF8.GetBytes(id));
+            return new string(hash.Take(9).Select(b => Characters[b % Characters.Length]).ToArray());
         }
 
         internal static List<AIContent> ProcessResponseContent(ChatCompletionResponse response)
