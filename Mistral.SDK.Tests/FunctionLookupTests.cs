@@ -82,8 +82,8 @@ namespace Mistral.SDK.Tests
             Common.Function definitionOnly = new Common.Function("Lookup_DefinitionOnly");
             Common.Function unregistered = JsonSerializer.Deserialize<Common.Function>("""{"name":"Lookup_Unregistered"}""")!;
 
-            InvalidOperationException noMethod = Assert.ThrowsException<InvalidOperationException>(() => definitionOnly.Invoke<string>());
-            InvalidOperationException noFunction = Assert.ThrowsException<InvalidOperationException>(() => unregistered.Invoke<string>());
+            InvalidOperationException noMethod = Assert.ThrowsExactly<InvalidOperationException>(() => definitionOnly.Invoke<string>());
+            InvalidOperationException noFunction = Assert.ThrowsExactly<InvalidOperationException>(() => unregistered.Invoke<string>());
 
             Assert.AreEqual("Failed to find a valid method for Lookup_DefinitionOnly", noMethod.Message);
             Assert.AreEqual("Failed to find a valid function for Lookup_Unregistered", noFunction.Message);

@@ -57,7 +57,7 @@ namespace Mistral.SDK.Tests
     public class SkPlugins
     {
         [KernelFunction("GetWeather")]
-        [Description("Gets the weather for a given location")]
+        [System.ComponentModel.Description("Gets the weather for a given location")]
         public async Task<string> GetWeather(string location)
         {
             return "It is 72 degrees and sunny in " + location;
