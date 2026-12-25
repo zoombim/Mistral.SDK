@@ -67,7 +67,7 @@ namespace Mistral.SDK
                 isCustomClient = true;
                 return client;
             }
-#if NET6_0_OR_GREATER
+#if NET8_0_OR_GREATER
             return new HttpClient(new SocketsHttpHandler
             {
                 PooledConnectionLifetime = TimeSpan.FromMinutes(15)
