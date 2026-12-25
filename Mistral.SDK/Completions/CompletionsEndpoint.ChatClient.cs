@@ -20,6 +20,9 @@ namespace Mistral.SDK.Completions
         async Task<ChatResponse> IChatClient.GetResponseAsync(
             IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, ChatOptions options, CancellationToken cancellationToken)
         {
+            if (HasWebSearch(options))
+                return await GetWebSearchResponseAsync(messages, options, cancellationToken).ConfigureAwait(false);
+
             var response = await GetCompletionAsync(CreateRequest(messages, options), cancellationToken).ConfigureAwait(false);
 
             Microsoft.Extensions.AI.ChatMessage message = new(ChatRole.Assistant, ProcessResponseContent(response))
@@ -50,6 +53,13 @@ namespace Mistral.SDK.Completions
         async IAsyncEnumerable<ChatResponseUpdate> IChatClient.GetStreamingResponseAsync(
             IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, ChatOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
+            if (HasWebSearch(options))
+            {
+                await foreach (ChatResponseUpdate update in StreamWebSearchResponseAsync(messages, options, cancellationToken).ConfigureAwait(false))
+                    yield return update;
+                yield break;
+            }
+
             await foreach (var response in StreamCompletionAsync(CreateRequest(messages, options), cancellationToken).ConfigureAwait(false))
             {
                 foreach (var choice in response.Choices)
