@@ -134,11 +134,11 @@ namespace Mistral.SDK.Tests
             }, 
                 //optional - defaults to false
                 safePrompt: true, 
-                //optional - defaults to 0.7
+                //optional - defaults to null
                 temperature: 0, 
                 //optional - defaults to null
                 maxTokens: 500, 
-                //optional - defaults to 1
+                //optional - defaults to null
                 topP: 1, 
                 //optional - defaults to null
                 randomSeed: 32);
