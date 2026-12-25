@@ -31,6 +31,7 @@ namespace Mistral.SDK.Completions
             {
                 ModelId = response.Model,
                 ResponseId = response.Id,
+                FinishReason = ToChatFinishReason(response.Choices.FirstOrDefault()?.FinishReason),
                 RawRepresentation = response,
             };
 
@@ -61,20 +62,13 @@ namespace Mistral.SDK.Completions
                         _ => ChatRole.User,
                     };
 
-                    ChatFinishReason? finishReason = choice.FinishReason switch
-                    {
-                        Choice.FinishReasonEnum.Length => ChatFinishReason.Length,
-                        Choice.FinishReasonEnum.ModelLength => ChatFinishReason.Length,
-                        _ => ChatFinishReason.Stop
-                    };
-
                     var update = new ChatResponseUpdate(role, [])
                     {
                         MessageId = response.Id,
                         ModelId = response.Model,
                         RawRepresentation = response,
                         ResponseId = response.Id,
-                        FinishReason = finishReason,
+                        FinishReason = ToChatFinishReason(choice.FinishReason),
                     };
 
                     if (choice.Delta is not null)
@@ -456,6 +450,15 @@ namespace Mistral.SDK.Completions
                     break;
             }
         }
+
+        private static ChatFinishReason? ToChatFinishReason(Choice.FinishReasonEnum? finishReason) => finishReason switch
+        {
+            Choice.FinishReasonEnum.Stop => ChatFinishReason.Stop,
+            Choice.FinishReasonEnum.Length => ChatFinishReason.Length,
+            Choice.FinishReasonEnum.ModelLength => ChatFinishReason.Length,
+            Choice.FinishReasonEnum.ToolCalls => ChatFinishReason.ToolCalls,
+            _ => null // All chunks of a stream but the last have no finish reason.
+        };
 
         void IDisposable.Dispose() { }
 
