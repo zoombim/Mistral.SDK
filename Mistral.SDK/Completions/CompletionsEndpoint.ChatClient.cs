@@ -305,6 +305,15 @@ namespace Mistral.SDK.Completions
             request.MaxTokens ??= options?.MaxOutputTokens;
             request.ParallelToolCalls = options?.AllowMultipleToolCalls ?? request.ParallelToolCalls;
             request.RandomSeed ??= (int?)options?.Seed;
+            request.ReasoningEffort ??= options?.Reasoning?.Effort switch
+            {
+                ReasoningEffort.None => "none",
+                ReasoningEffort.Low => "low",
+                ReasoningEffort.Medium => "medium",
+                ReasoningEffort.High => "high",
+                ReasoningEffort.ExtraHigh => "xhigh",
+                _ => null
+            };
 
             if (options?.ResponseFormat is ChatResponseFormatJson)
             {
