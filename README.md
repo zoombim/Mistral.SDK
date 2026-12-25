@@ -165,6 +165,19 @@ await foreach (var update in client.GetStreamingResponseAsync(new List<ChatMessa
 //parse json
 Assert.IsNotNull(JsonSerializer.Deserialize<JsonResult>(sb.ToString()));
 
+//structured output that follows a JSON schema, can be combined with tools
+JsonElement schema = JsonDocument.Parse("""
+    {
+        "type": "object",
+        "properties": { "city": { "type": "string" }, "height": { "type": "number" } },
+        "required": ["city", "height"],
+        "additionalProperties": false
+    }
+    """).RootElement;
+
+ChatResponse structuredResponse = await client.GetResponseAsync("Where is the Statue of Liberty and how tall is it?",
+    new() { ModelId = ModelDefinitions.MistralSmall, ResponseFormat = ChatResponseFormat.ForJsonSchema(schema, "statue") });
+
 //Embeddings call
 IEmbeddingGenerator<string, Embedding<float>> = new MistralClient().Embeddings;
             var response = await client.GenerateVectorAsync("hello world", new() { ModelId = ModelDefinitions.MistralEmbed });

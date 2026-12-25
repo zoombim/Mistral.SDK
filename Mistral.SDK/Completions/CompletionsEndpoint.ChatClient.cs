@@ -15,6 +15,9 @@ namespace Mistral.SDK.Completions
 {
     public partial class CompletionsEndpoint : IChatClient
     {
+        private const string DefaultSchemaName = "response_schema";
+        private const string RawJsonInstruction = "Output only the raw JSON object as your final answer, without any text or code fences around it.";
+
         private static readonly Regex s_validFunctionCallIdRegex = new("^[a-zA-Z0-9]{9}$");
 
         async Task<ChatResponse> IChatClient.GetResponseAsync(
@@ -115,11 +118,17 @@ namespace Mistral.SDK.Completions
                 request.Messages.Add(new DTOs.ChatMessage(DTOs.ChatMessage.RoleEnum.System, instructions));
             }
 
-            request.Messages.AddRange(chatMessages.SelectMany(m =>
-            {
-                return ToChatMessageDTO(m);
+            // Reasoning models start over after a tool result when their thinking is missing from the history, see
+            // https://docs.mistral.ai/inference/conversations/reasoning. Only the thinking of the current turn is sent back,
+            // because earlier turns may come from another model, and models without reasoning reject requests with thinking.
+            List<Microsoft.Extensions.AI.ChatMessage> history = chatMessages.ToList();
+            int lastUserMessage = history.FindLastIndex(m => m.Role == ChatRole.User);
 
-                static IEnumerable<DTOs.ChatMessage> ToChatMessageDTO(Microsoft.Extensions.AI.ChatMessage m)
+            request.Messages.AddRange(history.SelectMany((m, index) =>
+            {
+                return ToChatMessageDTO(m, includeThinking: m.Role == ChatRole.Assistant && index > lastUserMessage);
+
+                static IEnumerable<DTOs.ChatMessage> ToChatMessageDTO(Microsoft.Extensions.AI.ChatMessage m, bool includeThinking)
                 {
                     DTOs.ChatMessage.RoleEnum role =
                         m.Role == ChatRole.System ? DTOs.ChatMessage.RoleEnum.System :
@@ -130,6 +139,7 @@ namespace Mistral.SDK.Completions
                     // We collect all multimodal chunks for this message
                     List<ChatMessageContentChunk> chunks = null;
                     List<ToolCall> toolCalls = null;
+                    bool hasThinking = false;
 
                     foreach (AIContent content in m.Contents)
                     {
@@ -140,6 +150,14 @@ namespace Mistral.SDK.Completions
                                 {
                                     Text = tc.Text
                                 });
+                                break;
+
+                            case TextReasoningContent trc when includeThinking && !string.IsNullOrEmpty(trc.Text):
+                                (chunks ??= []).Add(new ChatMessageContentChunk("thinking")
+                                {
+                                    Thinking = [new ChatMessageContentChunk("text") { Text = trc.Text }]
+                                });
+                                hasThinking = true;
                                 break;
 
                             case DataContent dc:
@@ -174,13 +192,14 @@ namespace Mistral.SDK.Completions
                         {
                             Role = DTOs.ChatMessage.RoleEnum.Assistant,
                             Content = chunks is { Count: > 0 } && chunks[0].Type == "text" ? chunks[0].Text : string.Empty,
+                            ContentChunks = hasThinking ? chunks : null,
                             ToolCalls = toolCalls,
                         };
                         yield break;
                     }
 
                     // Send the main message (text or multimodal)
-                    if (chunks == null || chunks.Count == 0)
+                    if (chunks == null || chunks.All(c => c.Type == "thinking"))
                         yield break;
 
                     // optimization: if it is only a text chunk, we keep the string format (backward compatible)
@@ -290,9 +309,9 @@ namespace Mistral.SDK.Completions
             request.ParallelToolCalls = options?.AllowMultipleToolCalls ?? request.ParallelToolCalls;
             request.RandomSeed ??= (int?)options?.Seed;
 
-            if (options?.ResponseFormat is ChatResponseFormatJson)
+            if (options?.ResponseFormat is ChatResponseFormatJson jsonFormat)
             {
-                request.ResponseFormat ??= new ResponseFormat() { Type = ResponseFormat.ResponseFormatEnum.JSON };
+                request.ResponseFormat ??= ToResponseFormatDTO(jsonFormat);
             }
 
             List<Common.Tool> tools = null;
@@ -334,7 +353,50 @@ namespace Mistral.SDK.Completions
                 }
             }
 
+            // When the model may call tools, the API allows text before the JSON. Reasoning models then sometimes start
+            // with text and never get to the JSON. See https://github.com/mistralai/mistral-common/issues/560.
+            if (request.ResponseFormat?.Type == ResponseFormat.ResponseFormatEnum.JSON_SCHEMA &&
+                request.Tools is { Count: > 0 } &&
+                request.ToolChoice != ToolChoiceType.none)
+            {
+                AddSystemInstruction(request.Messages, RawJsonInstruction);
+            }
+
             return request;
+
+            static void AddSystemInstruction(List<DTOs.ChatMessage> messages, string instruction)
+            {
+                // System messages are already consolidated into one message at the beginning.
+                if (messages[0].Role == DTOs.ChatMessage.RoleEnum.System)
+                {
+                    messages[0] = new(DTOs.ChatMessage.RoleEnum.System, string.Join("\n", messages[0].Content, instruction));
+                }
+                else
+                {
+                    messages.Insert(0, new(DTOs.ChatMessage.RoleEnum.System, instruction));
+                }
+            }
+
+            static ResponseFormat ToResponseFormatDTO(ChatResponseFormatJson jsonFormat)
+            {
+                if (jsonFormat.Schema is not { } schema)
+                {
+                    return new ResponseFormat() { Type = ResponseFormat.ResponseFormatEnum.JSON };
+                }
+
+                return new ResponseFormat()
+                {
+                    Type = ResponseFormat.ResponseFormatEnum.JSON_SCHEMA,
+                    JsonSchema = new ResponseFormatJsonSchema()
+                    {
+                        // The API requires a name, but it is optional in ChatResponseFormat.ForJsonSchema.
+                        Name = jsonFormat.SchemaName ?? DefaultSchemaName,
+                        Description = jsonFormat.SchemaDescription,
+                        Schema = schema,
+                        Strict = true,
+                    }
+                };
+            }
 
             static void MergeUserMessages(DTOs.ChatMessage into, DTOs.ChatMessage other)
             {
