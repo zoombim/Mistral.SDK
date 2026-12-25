@@ -12,7 +12,7 @@ namespace Mistral.SDK.Tests
     {
         private const string Ministral = "ministral-8b-latest";
 
-        private const string RawJsonInstruction = "Output only the raw JSON object as your final answer, without any text or code fences around it.";
+        private const string ToolsBeforeJsonInstruction = "First call the tools to get all the information you need. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
 
         // Reasoning models also spend these tokens on thinking.
         private const int MaxOutputTokens = 4096;
@@ -95,9 +95,9 @@ namespace Mistral.SDK.Tests
         }
 
         [TestMethod]
-        [DataRow(null, RawJsonInstruction)]
-        [DataRow("You are a helpful assistant.", "You are a helpful assistant.\n" + RawJsonInstruction)]
-        public async Task TestChatClientAsksForRawJsonWhenToolsAreCombinedWithJsonSchema(string? instructions, string expected)
+        [DataRow(null, ToolsBeforeJsonInstruction)]
+        [DataRow("You are a helpful assistant.", "You are a helpful assistant.\n" + ToolsBeforeJsonInstruction)]
+        public async Task TestChatClientAsksForToolsBeforeJsonWhenToolsAreCombinedWithJsonSchema(string? instructions, string expected)
         {
             JsonElement request = await GetSentRequest(new ChatOptions
             {
@@ -117,7 +117,7 @@ namespace Mistral.SDK.Tests
         [DataRow(true, false, false)]
         [DataRow(false, true, false)]
         [DataRow(true, true, true)]
-        public async Task TestChatClientDoesNotAskForRawJsonOtherwise(bool useSchema, bool useTools, bool disableTools)
+        public async Task TestChatClientDoesNotAskForToolsBeforeJsonOtherwise(bool useSchema, bool useTools, bool disableTools)
         {
             JsonElement request = await GetSentRequest(new ChatOptions
             {
@@ -215,6 +215,45 @@ namespace Mistral.SDK.Tests
             ChatMessage answer = updates.ToChatResponse().Messages.Last();
             Assert.IsTrue(calls > 0, answer.Text);
             Assert.AreEqual(47, ParseSchema(answer.Text).GetProperty("age").GetInt32(), answer.Text);
+        }
+
+        /// <summary>
+        /// The schema allows null and nothing tells the model to call the tool, so it can also answer right away with nulls.
+        /// </summary>
+        [TestMethod]
+        [DataRow(ModelDefinitions.MistralSmall)]
+        [DataRow(ModelDefinitions.MistralLarge)]
+        [DataRow(Ministral)]
+        [DataRow(ModelDefinitions.MistralSmall, "high")]
+        public async Task TestMistralCallsToolWhenSchemaAllowsNull(string model, string? reasoningEffort = null)
+        {
+            IChatClient client = new MistralClient().Completions
+                .AsBuilder()
+                .UseFunctionInvocation(configure: invocation => invocation.MaximumIterationsPerRequest = 5)
+                .Build();
+
+            ChatResponse response = await client.GetResponseAsync(
+                "Process this e-mail: Hi, this is Mark. I am still waiting for order 10-553. Can you tell me what I paid?",
+                new ChatOptions
+                {
+                    ModelId = model,
+                    MaxOutputTokens = MaxOutputTokens,
+                    RawRepresentationFactory = _ => new ChatCompletionRequest { ReasoningEffort = reasoningEffort },
+                    ResponseFormat = ChatResponseFormat.ForJsonSchema(ParseSchema(@"{
+                        ""type"": ""object"",
+                        ""properties"": {
+                            ""customer"": { ""type"": [""string"", ""null""] },
+                            ""total"": { ""type"": [""number"", ""null""], ""format"": ""double"" }
+                        },
+                        ""required"": [""customer"", ""total""],
+                        ""additionalProperties"": false
+                    }")),
+                    Tools = [AIFunctionFactory.Create((string number) => "Total: 129.95", "Order")]
+                });
+
+            JsonElement total = ParseSchema(response.Messages.Last().Text).GetProperty("total");
+            Assert.AreEqual(JsonValueKind.Number, total.ValueKind, response.Text);
+            Assert.AreEqual(129.95, total.GetDouble(), response.Text);
         }
 
         private sealed record Person(string Name, int Age);

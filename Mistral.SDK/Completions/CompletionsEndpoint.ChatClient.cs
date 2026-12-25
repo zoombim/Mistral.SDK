@@ -16,7 +16,7 @@ namespace Mistral.SDK.Completions
     public partial class CompletionsEndpoint : IChatClient
     {
         private const string DefaultSchemaName = "response_schema";
-        private const string RawJsonInstruction = "Output only the raw JSON object as your final answer, without any text or code fences around it.";
+        private const string ToolsBeforeJsonInstruction = "First call the tools to get all the information you need. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
 
         private static readonly Regex s_validFunctionCallIdRegex = new("^[a-zA-Z0-9]{9}$");
 
@@ -353,13 +353,14 @@ namespace Mistral.SDK.Completions
                 }
             }
 
-            // When the model may call tools, the API allows text before the JSON. Reasoning models then sometimes start
-            // with text and never get to the JSON. See https://github.com/mistralai/mistral-common/issues/560.
+            // With tools and a schema, the API lets the model start with a tool call, the JSON or text. Without this instruction,
+            // models sometimes skip the tools and return JSON with nulls, or start with text and never get to the JSON.
+            // See https://github.com/mistralai/mistral-common/issues/560.
             if (request.ResponseFormat?.Type == ResponseFormat.ResponseFormatEnum.JSON_SCHEMA &&
                 request.Tools is { Count: > 0 } &&
                 request.ToolChoice != ToolChoiceType.none)
             {
-                AddSystemInstruction(request.Messages, RawJsonInstruction);
+                AddSystemInstruction(request.Messages, ToolsBeforeJsonInstruction);
             }
 
             return request;
