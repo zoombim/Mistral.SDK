@@ -397,7 +397,10 @@ namespace Mistral.SDK.Common
                 throw new ArgumentException($"Function {Name} has parameters but no arguments are set.");
             }
 
-            if (!functionCache.TryGetValue(Name, out var function))
+            // Several functions can have the same name, and the cache only keeps the last one,
+            // so it is only used when this function has no method of its own.
+            Function function = this;
+            if (MethodInfo == null && !functionCache.TryGetValue(Name, out function))
             {
                 throw new InvalidOperationException($"Failed to find a valid function for {Name}");
             }
