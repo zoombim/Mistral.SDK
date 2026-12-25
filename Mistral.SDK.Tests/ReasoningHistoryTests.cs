@@ -49,6 +49,33 @@ namespace Mistral.SDK.Tests
         }
 
         [TestMethod]
+        public async Task TestStreamedThinkingIsSentBackAfterFunctionInvocation()
+        {
+            CapturingHandler handler = new(
+                ToEventStream(
+                    @"{ ""content"": [{ ""type"": ""thinking"", ""thinking"": [{ ""type"": ""text"", ""text"": ""I need the age, "" }] }] }",
+                    @"{ ""content"": [{ ""type"": ""thinking"", ""thinking"": [{ ""type"": ""text"", ""text"": ""so I call the tool."" }] }] }",
+                    @"{ ""content"": """", ""tool_calls"": [{ ""id"": ""abcdefghi"", ""function"": { ""name"": ""GetPersonAge"", ""arguments"": ""{\""personName\"": \""Alice\""}"" } }] }"),
+                ToEventStream(@"{ ""content"": ""47"" }"));
+            IChatClient client = new MistralClient(new APIAuthentication("test"), new HttpClient(handler)).Completions
+                .AsBuilder()
+                .UseFunctionInvocation()
+                .Build();
+
+            ChatResponse response = await client.GetStreamingResponseAsync("How old is Alice?", new ChatOptions
+            {
+                ModelId = ModelDefinitions.MistralSmall,
+                Tools = [AIFunctionFactory.Create((string personName) => 47, "GetPersonAge")]
+            }).ToChatResponseAsync();
+
+            Assert.AreEqual("47", response.Text);
+            JsonElement[] messages = GetMessages(handler.RequestBody);
+            Assert.AreEqual(3, messages.Length);
+            Assert.AreEqual(1, messages[1].GetProperty("tool_calls").GetArrayLength());
+            AssertIsThinking(messages[1].GetProperty("content").EnumerateArray().Single());
+        }
+
+        [TestMethod]
         public async Task TestThinkingOfEarlierTurnsIsLeftOut()
         {
             JsonElement[] messages = await GetSentMessages(
@@ -102,41 +129,54 @@ namespace Mistral.SDK.Tests
 
         private static async Task<JsonElement[]> GetSentMessages(params ChatMessage[] messages)
         {
-            CapturingHandler handler = new();
+            CapturingHandler handler = new(@"{
+                ""id"": ""test123"",
+                ""model"": ""mistral-small-latest"",
+                ""choices"": [
+                    {
+                        ""index"": 0,
+                        ""message"": { ""role"": ""assistant"", ""content"": ""Hi"" },
+                        ""finish_reason"": ""stop""
+                    }
+                ]
+            }");
             IChatClient client = new MistralClient(new APIAuthentication("test"), new HttpClient(handler)).Completions;
 
             await client.GetResponseAsync(messages, new ChatOptions { ModelId = ModelDefinitions.MistralSmall });
 
-            using JsonDocument document = JsonDocument.Parse(handler.RequestBody);
+            return GetMessages(handler.RequestBody);
+        }
+
+        private static JsonElement[] GetMessages(string requestBody)
+        {
+            using JsonDocument document = JsonDocument.Parse(requestBody);
             return document.RootElement.Clone().GetProperty("messages").EnumerateArray().ToArray();
         }
 
-        /// <summary>
-        /// Records the request body and returns a canned completion, so no API key or network is needed.
-        /// </summary>
-        private sealed class CapturingHandler : HttpMessageHandler
+        private static string ToEventStream(params string[] deltas)
         {
+            IEnumerable<string> events = deltas.Select(delta =>
+                @"data: {""id"":""test123"",""model"":""mistral-small-latest"",""choices"":[{""index"":0,""delta"":" + delta + @",""finish_reason"":null}]}");
+
+            return string.Join("\n\n", events.Append("data: [DONE]")) + "\n\n";
+        }
+
+        /// <summary>
+        /// Records the last request body and returns canned responses in order, so no API key or network is needed.
+        /// </summary>
+        private sealed class CapturingHandler(params string[] responses) : HttpMessageHandler
+        {
+            private readonly Queue<string> responses = new(responses);
+
             public string RequestBody { get; private set; } = string.Empty;
 
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
             {
                 RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
 
-                const string response = @"{
-                    ""id"": ""test123"",
-                    ""model"": ""mistral-small-latest"",
-                    ""choices"": [
-                        {
-                            ""index"": 0,
-                            ""message"": { ""role"": ""assistant"", ""content"": ""Hi"" },
-                            ""finish_reason"": ""stop""
-                        }
-                    ]
-                }";
-
                 return new HttpResponseMessage(HttpStatusCode.OK)
                 {
-                    Content = new StringContent(response, Encoding.UTF8, "application/json")
+                    Content = new StringContent(this.responses.Dequeue(), Encoding.UTF8, "application/json")
                 };
             }
         }
