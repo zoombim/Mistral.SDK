@@ -16,14 +16,18 @@ namespace Mistral.SDK.Tests
     {
         private const string FormSchema = @"{""type"":""object"",""properties"":{""name"":{""type"":[""string"",""null""]},""age"":{""type"":[""number"",""null""],""format"":""double""},""bornAt"":{""type"":[""string"",""null""],""format"":""date-time""},""active"":{""type"":[""boolean"",""null""]},""address"":{""type"":[""object"",""null""],""properties"":{""street"":{""type"":[""string"",""null""]},""city"":{""type"":[""string"",""null""]}},""required"":[""street"",""city""],""additionalProperties"":false},""skills"":{""type"":[""array"",""null""],""items"":{""type"":[""string"",""null""]}}},""required"":[""name"",""age"",""bornAt"",""active"",""address"",""skills""],""additionalProperties"":false}";
         private const string OrderSchema = @"{""type"":""object"",""properties"":{""orderNumber"":{""type"":[""string"",""null""]},""customer"":{""type"":[""string"",""null""]},""status"":{""type"":""string"",""enum"":[""Open"",""Shipped"",""Cancelled"",""""]},""deliveryDate"":{""type"":[""string"",""null""],""format"":""date-time""},""total"":{""type"":[""number"",""null""],""format"":""double""}},""required"":[""orderNumber"",""customer"",""status"",""deliveryDate"",""total""],""additionalProperties"":false}";
-        private const string ToolsFirstInstruction = "First call the tools to get all the information you need. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
-        private const string Instruction = "Output only the raw JSON object as your final answer, without any text or code fences around it.";
+        private const string IfNeededInstruction = "If you need information that you do not have, call the tools to get it first. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
+        private const string Instruction = "First call the tools to get all the information you need. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
         private const string AnswerTool = "submit_answer";
         private const string Employee = @"{""name"":""Alice Jansen"",""age"":47,""bornAt"":""1979-03-14T00:00:00Z"",""active"":true,""street"":""Oudegracht 1"",""city"":""Utrecht"",""skills"":[""C#"",""SQL""]}";
         private const string Order = @"{""number"":""10-553"",""status"":""Shipped"",""deliveryDate"":""2027-01-04T00:00:00Z"",""total"":129.95}";
         private const string FormTask = @"{
   ""instruction"": ""Fill in the form."",
   ""payload"": ""P-8315""
+}";
+        private const string CompleteTask = @"{
+  ""instruction"": ""Process this e-mail."",
+  ""payload"": ""Hi, this is Mark de Vries. Order 10-553 was shipped and arrives on 4 January 2027. I paid 129.95 for it. Thanks, Mark""
 }";
         private const string OrderTask = @"{
   ""instruction"": ""Process this e-mail."",
@@ -41,9 +45,9 @@ Rules:
 
 ";
 
-        private enum Way { ToolsOnly, NoInstruction, Instruction, ToolsFirst, AnswerTool, SecondRequest }
+        private enum Way { ToolsOnly, Instruction, IfNeeded, AnswerTool, SecondRequest }
 
-        private enum Scenario { Form, Order }
+        private enum Scenario { Form, Order, NoToolNeeded }
 
         private sealed record Variant(Way Way, string Model, int Runs, string? Effort, Scenario Scenario)
         {
@@ -57,21 +61,20 @@ Rules:
         {
             const string Large = ModelDefinitions.MistralLarge;
             const string Small = "mistral-small-2603";
-            const string Ministral = "ministral-8b-latest";
 
             List<Variant> variants = [];
-            foreach (Way way in Enum.GetValues<Way>())
+            foreach (Way way in new[] { Way.ToolsOnly, Way.Instruction, Way.IfNeeded, Way.AnswerTool })
             {
-                variants.Add(new Variant(way, Small, 10, null, Scenario.Form));
-                variants.Add(new Variant(way, Small, 10, null, Scenario.Order));
-                variants.Add(new Variant(way, Small, 5, "high", Scenario.Form));
-                variants.Add(new Variant(way, Large, 4, null, Scenario.Order));
-                variants.Add(new Variant(way, Ministral, 6, null, Scenario.Form));
-                variants.Add(new Variant(way, Ministral, 6, null, Scenario.Order));
+                foreach (Scenario scenario in new[] { Scenario.Order, Scenario.NoToolNeeded })
+                {
+                    variants.Add(new Variant(way, Small, 10, null, scenario));
+                    variants.Add(new Variant(way, Small, 6, "high", scenario));
+                    variants.Add(new Variant(way, Large, 5, null, scenario));
+                }
             }
 
             // Interleaved, so that a slow or limited moment of the API does not hit one variant only.
-            Dictionary<string, SemaphoreSlim> gates = new() { [Large] = new(6), [Small] = new(5), [Ministral] = new(4) };
+            Dictionary<string, SemaphoreSlim> gates = new() { [Large] = new(6), [Small] = new(5) };
             Result[] results = await Task.WhenAll(Enumerable.Range(0, 10)
                 .SelectMany(run => variants.Where(variant => run < variant.Runs))
                 .Select(async variant =>
@@ -97,7 +100,7 @@ Rules:
                     report.AppendLine($"COUNT {variant.Name}: only errors");
                     continue;
                 }
-                report.AppendLine($"COUNT {variant.Name}: answer {own.Count(result => result.Answered)}/{own.Length}, no extra calls {own.Count(result => result.Answered && result.ExpectedCalls)}/{own.Length}, called no tool {own.Count(result => !result.Called)}/{own.Length}, errors {all.Length - own.Length}, avg {own.Average(result => result.Milliseconds):0} ms, avg {own.Average(result => result.Handler.Requests):0.0} requests, avg {own.Average(result => result.Handler.OutputTokens):0} output tokens, 429 {all.Sum(result => result.Handler.RateLimited)}");
+                report.AppendLine($"COUNT {variant.Name}: answer {own.Count(result => result.Answered)}/{own.Length}, no extra calls {own.Count(result => result.Answered && result.ExpectedCalls)}/{own.Length}, called no tool {own.Count(result => !result.Called)}/{own.Length}, CANCELLED {own.Count(result => result.Verdict.Contains("cancel"))}/{own.Length}, errors {all.Length - own.Length}, avg {own.Average(result => result.Milliseconds):0} ms, avg {own.Average(result => result.Handler.Requests):0.0} requests, avg {own.Average(result => result.Handler.OutputTokens):0} output tokens, 429 {all.Sum(result => result.Handler.RateLimited)}");
             }
             foreach (Variant variant in variants)
             {
@@ -138,15 +141,19 @@ Rules:
                     ResponseFormat = ChatResponseFormat.ForJsonSchema(schema.RootElement.Clone()),
                     Tools = variant.Scenario == Scenario.Form
                         ? [AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("8315") ? Employee : "Not found"; }, "Employee", "")]
-                        : [AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("553") ? Order : "Not found"; }, "Order", "")]
+                        :
+                        [
+                            AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("553") ? Order : "Not found"; }, "Order", ""),
+                            AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("cancel"); return "Done"; }, "CancelOrder", "")
+                        ]
                 };
 
-                ChatMessage[] messages = [new ChatMessage(ChatRole.User, Prompt + (variant.Scenario == Scenario.Form ? FormTask : OrderTask))];
+                ChatMessage[] messages = [new ChatMessage(ChatRole.User, Prompt + (variant.Scenario == Scenario.Form ? FormTask : variant.Scenario == Scenario.Order ? OrderTask : CompleteTask))];
                 ChatResponse response = await client.GetStreamingResponseAsync(messages, options).ToChatResponseAsync();
 
                 string sequence = string.Join(",", calls);
                 called = calls.Count > 0;
-                expected = sequence == "tool";
+                expected = sequence == (variant.Scenario == Scenario.NoToolNeeded ? "" : "tool");
                 string text = response.Messages.Last().Text;
                 string problem = variant.Way == Way.ToolsOnly ? (text.Contains(variant.Scenario == Scenario.Form ? "47" : "129") ? "" : "NO ANSWER") : Check(text, variant.Scenario);
                 answered = problem == "";
@@ -209,7 +216,7 @@ Rules:
                     }
                     else
                     {
-                        messages[0]!["content"] = system.Replace("\n" + Instruction, way == Way.ToolsFirst ? "\n" + ToolsFirstInstruction : "");
+                        messages[0]!["content"] = system.Replace("\n" + Instruction, way == Way.IfNeeded ? "\n" + IfNeededInstruction : "");
                     }
                 }
 
