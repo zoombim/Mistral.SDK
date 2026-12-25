@@ -78,6 +78,8 @@ namespace Mistral.SDK.DTOs
         /// <summary>
         /// Gets or Sets Content
         /// </summary>
+        /// <remarks>When a reply arrives as a list of chunks, this is the joined text of its <c>text</c> chunks.
+        /// The full list, including thinking, is in <see cref="ContentChunks" />.</remarks>
         [JsonPropertyName("content")]
         public string Content { get; set; }
 
