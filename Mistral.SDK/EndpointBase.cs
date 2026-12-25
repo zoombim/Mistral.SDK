@@ -87,7 +87,7 @@ namespace Mistral.SDK
         protected async Task<ChatCompletionResponse> HttpRequest(string url = null, HttpMethod verb = null, object postData = null, CancellationToken cancellationToken = default)
         {
             var response = await HttpRequestRaw(url, verb, postData, cancellationToken: cancellationToken).ConfigureAwait(false);
-#if NET6_0_OR_GREATER
+#if NET8_0_OR_GREATER
             string resultAsString = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 #else
             string resultAsString = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -135,7 +135,7 @@ namespace Mistral.SDK
             {
                 try
                 {
-#if NET6_0_OR_GREATER
+#if NET8_0_OR_GREATER
                     resultAsString = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 #else
                     resultAsString = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
@@ -172,7 +172,7 @@ namespace Mistral.SDK
             var response = await HttpRequestRaw(url, verb, postData, true, cancellationToken).ConfigureAwait(false);
 
 
-#if NET6_0_OR_GREATER
+#if NET8_0_OR_GREATER
             using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
 #else
             using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
