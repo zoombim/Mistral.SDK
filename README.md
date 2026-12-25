@@ -1,7 +1,8 @@
 # Mistral.SDK
 
 [![](https://img.shields.io/github/actions/workflow/status/zoombim/Mistral.SDK/dotnet.yml?label=build&logo=github)](https://github.com/zoombim/Mistral.SDK/actions/workflows/dotnet.yml?query=branch%3Amain+event%3Apush)
-[![](https://img.shields.io/nuget/v/Wem.Mistral.SDK?logo=nuget)](https://www.nuget.org/packages/Wem.Mistral.SDK/)
+[![](https://img.shields.io/nuget/v/Wem.Mistral.SDK?logo=nuget&label=stable)](https://www.nuget.org/packages/Wem.Mistral.SDK/)
+[![](https://img.shields.io/nuget/vpre/Wem.Mistral.SDK?logo=nuget&label=prerelease)](https://www.nuget.org/packages/Wem.Mistral.SDK/absoluteLatest)
 
 Mistral.SDK is an unofficial C# client designed for interacting with the Mistral API. This powerful interface simplifies the integration of Mistral AI into your C# applications.  It targets netstandard2.0, .net8.0 and .net10.0.
 
