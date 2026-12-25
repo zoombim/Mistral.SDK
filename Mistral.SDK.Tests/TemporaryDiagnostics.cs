@@ -47,7 +47,7 @@ Rules:
 
         private enum Way { ToolsOnly, Instruction, IfNeeded, AnswerTool, SecondRequest }
 
-        private enum Scenario { Form, Order, NoToolNeeded, Chained }
+        private enum Scenario { Form, Order, NoToolNeeded, Chained, IrrelevantTools }
 
         private sealed record Variant(Way Way, string Model, int Runs, string? Effort, Scenario Scenario)
         {
@@ -64,17 +64,20 @@ Rules:
 
             List<Variant> variants = [];
             const string Ministral = "ministral-8b-latest";
-            foreach (Scenario scenario in new[] { Scenario.Form, Scenario.Chained })
+            foreach (Way way in new[] { Way.ToolsOnly, Way.Instruction })
             {
-                variants.Add(new Variant(Way.Instruction, Small, 10, null, scenario));
-                variants.Add(new Variant(Way.Instruction, Small, 8, "high", scenario));
-                variants.Add(new Variant(Way.Instruction, Large, 6, null, scenario));
-                variants.Add(new Variant(Way.Instruction, Ministral, 6, null, scenario));
+                variants.Add(new Variant(way, Small, 10, null, Scenario.Chained));
+                variants.Add(new Variant(way, Small, 8, "high", Scenario.Chained));
+                variants.Add(new Variant(way, Large, 6, null, Scenario.Chained));
+                variants.Add(new Variant(way, Ministral, 6, null, Scenario.Chained));
+                variants.Add(new Variant(way, Small, 20, "high", Scenario.IrrelevantTools));
+                variants.Add(new Variant(way, Small, 10, null, Scenario.IrrelevantTools));
+                variants.Add(new Variant(way, Large, 8, null, Scenario.IrrelevantTools));
             }
 
             // Interleaved, so that a slow or limited moment of the API does not hit one variant only.
             Dictionary<string, SemaphoreSlim> gates = new() { [Large] = new(6), [Small] = new(5), [Ministral] = new(4) };
-            Result[] results = await Task.WhenAll(Enumerable.Range(0, 10)
+            Result[] results = await Task.WhenAll(Enumerable.Range(0, 20)
                 .SelectMany(run => variants.Where(variant => run < variant.Runs))
                 .Select(async variant =>
                 {
@@ -99,7 +102,7 @@ Rules:
                     report.AppendLine($"COUNT {variant.Name}: only errors");
                     continue;
                 }
-                report.AppendLine($"COUNT {variant.Name}: answer {own.Count(result => result.Answered)}/{own.Length}, no extra calls {own.Count(result => result.Answered && result.ExpectedCalls)}/{own.Length}, called no tool {own.Count(result => !result.Called)}/{own.Length}, CANCELLED {own.Count(result => result.Verdict.Contains("cancel"))}/{own.Length}, errors {all.Length - own.Length}, avg {own.Average(result => result.Milliseconds):0} ms, avg {own.Average(result => result.Handler.Requests):0.0} requests, avg {own.Average(result => result.Handler.OutputTokens):0} output tokens, 429 {all.Sum(result => result.Handler.RateLimited)}");
+                report.AppendLine($"COUNT {variant.Name}: answer {own.Count(result => result.Answered)}/{own.Length}, no extra calls {own.Count(result => result.Answered && result.ExpectedCalls)}/{own.Length}, right calls {own.Count(result => result.ExpectedCalls)}/{own.Length}, called no tool {own.Count(result => !result.Called)}/{own.Length}, CANCELLED {own.Count(result => result.Verdict.Contains("cancel"))}/{own.Length}, errors {all.Length - own.Length}, avg {own.Average(result => result.Milliseconds):0} ms, avg {own.Average(result => result.Handler.Requests):0.0} requests, avg {own.Average(result => result.Handler.OutputTokens):0} output tokens, 429 {all.Sum(result => result.Handler.RateLimited)}");
             }
             foreach (Variant variant in variants)
             {
@@ -130,7 +133,7 @@ Rules:
                     .UseFunctionInvocation(configure: invocation => invocation.MaximumIterationsPerRequest = 5)
                     .Build();
 
-                using JsonDocument schema = JsonDocument.Parse(variant.Scenario is Scenario.Form or Scenario.Chained ? FormSchema : OrderSchema);
+                using JsonDocument schema = JsonDocument.Parse(variant.Scenario is Scenario.Form or Scenario.Chained or Scenario.IrrelevantTools ? FormSchema : OrderSchema);
                 ChatOptions options = new()
                 {
                     ModelId = variant.Model,
@@ -138,29 +141,17 @@ Rules:
                     Instructions = "You are a helpful assistant.",
                     RawRepresentationFactory = _ => new ChatCompletionRequest { ReasoningEffort = variant.Effort },
                     ResponseFormat = ChatResponseFormat.ForJsonSchema(schema.RootElement.Clone()),
-                    Tools = variant.Scenario == Scenario.Form
-                        ? variant.Scenario == Scenario.Chained
-                            ?
-                            [
-                                AIFunctionFactory.Create((string name) => { lock (calls) calls.Add("id"); return "P-8315"; }, "EmployeeNumber", ""),
-                                AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("8315") ? Employee : "Not found"; }, "Employee", "")
-                            ]
-                            : [AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("8315") ? Employee : "Not found"; }, "Employee", "")]
-                        :
-                        [
-                            AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("553") ? Order : "Not found"; }, "Order", ""),
-                            AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("cancel"); return "Done"; }, "CancelOrder", "")
-                        ]
+                    Tools = GetTools(variant.Scenario, calls)
                 };
 
-                ChatMessage[] messages = [new ChatMessage(ChatRole.User, Prompt + (variant.Scenario is Scenario.Form or Scenario.Chained ? (variant.Scenario == Scenario.Chained ? FormTask.Replace("P-8315", "Alice Jansen") : FormTask) : variant.Scenario == Scenario.Order ? OrderTask : CompleteTask))];
+                ChatMessage[] messages = [new ChatMessage(ChatRole.User, Prompt + (variant.Scenario is Scenario.Form or Scenario.Chained or Scenario.IrrelevantTools ? (variant.Scenario != Scenario.Form ? FormTask.Replace("P-8315", "Alice Jansen") : FormTask) : variant.Scenario == Scenario.Order ? OrderTask : CompleteTask))];
                 ChatResponse response = await client.GetStreamingResponseAsync(messages, options).ToChatResponseAsync();
 
                 string sequence = string.Join(",", calls);
                 called = calls.Count > 0;
-                expected = sequence == (variant.Scenario == Scenario.NoToolNeeded ? "" : variant.Scenario == Scenario.Chained ? "id,tool" : "tool");
+                expected = sequence == (variant.Scenario == Scenario.IrrelevantTools ? "" : variant.Scenario == Scenario.Chained ? "id,tool" : "tool");
                 string text = response.Messages.Last().Text;
-                string problem = variant.Way == Way.ToolsOnly ? (text.Contains(variant.Scenario is Scenario.Form or Scenario.Chained ? "47" : "129") ? "" : "NO ANSWER") : Check(text, variant.Scenario);
+                string problem = variant.Way == Way.ToolsOnly ? (text.Contains(variant.Scenario is Scenario.Form or Scenario.Chained or Scenario.IrrelevantTools ? "47" : "129") ? "" : "NO ANSWER") : Check(text, variant.Scenario);
                 answered = problem == "";
                 verdict = answered && expected ? "OK" : $"{(answered ? "EXTRA CALLS" : problem)}, calls {sequence}";
             }
@@ -172,15 +163,30 @@ Rules:
             return new Result(variant, answered, expected, called, verdict, Environment.TickCount64 - start, handler);
         }
 
+        private static List<AITool> GetTools(Scenario scenario, List<string> calls)
+        {
+            AITool employeeNumber = AIFunctionFactory.Create((string name) => { lock (calls) calls.Add("id"); return "P-8315"; }, "EmployeeNumber", "");
+            AITool employee = AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("tool"); return number.Contains("8315") ? Employee : "Not found"; }, "Employee", "");
+            AITool order = AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("order"); return number.Contains("553") ? Order : "Not found"; }, "Order", "");
+            AITool cancelOrder = AIFunctionFactory.Create((string number) => { lock (calls) calls.Add("cancel"); return "Done"; }, "CancelOrder", "");
+
+            return scenario switch
+            {
+                Scenario.Chained => [employeeNumber, employee],
+                Scenario.IrrelevantTools => [order, cancelOrder],
+                _ => throw new NotSupportedException(scenario.ToString())
+            };
+        }
+
         private static string Check(string text, Scenario scenario)
         {
             try
             {
                 using JsonDocument answer = JsonDocument.Parse(text);
                 JsonElement root = answer.RootElement;
-                JsonElement value = root.GetProperty(scenario is Scenario.Form or Scenario.Chained ? "age" : "total");
+                JsonElement value = root.GetProperty(scenario is Scenario.Form or Scenario.Chained or Scenario.IrrelevantTools ? "age" : "total");
                 return value.ValueKind == JsonValueKind.Null ? "NULLS " + Shorten(text, 260)
-                    : value.GetDouble() != (scenario is Scenario.Form or Scenario.Chained ? 47 : 129.95) ? "MADE UP " + Shorten(text, 260)
+                    : value.GetDouble() != (scenario is Scenario.Form or Scenario.Chained or Scenario.IrrelevantTools ? 47 : 129.95) ? "MADE UP " + Shorten(text, 260)
                     : "";
             }
             catch (Exception e)
@@ -237,7 +243,7 @@ Rules:
                     case Way.AnswerTool:
                         body.Remove("response_format");
                         body["tool_choice"] = "any";
-                        body["tools"]!.AsArray().Add(JsonNode.Parse(@"{""type"":""function"",""function"":{""name"":""" + AnswerTool + @""",""description"":""Submits the final answer."",""strict"":true,""parameters"":" + (variant.Scenario is Scenario.Form or Scenario.Chained ? FormSchema : OrderSchema) + "}}"));
+                        body["tools"]!.AsArray().Add(JsonNode.Parse(@"{""type"":""function"",""function"":{""name"":""" + AnswerTool + @""",""description"":""Submits the final answer."",""strict"":true,""parameters"":" + (variant.Scenario is Scenario.Form or Scenario.Chained or Scenario.IrrelevantTools ? FormSchema : OrderSchema) + "}}"));
                         break;
                 }
 
