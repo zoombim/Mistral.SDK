@@ -130,5 +130,17 @@ namespace Mistral.SDK.DTOs
         /// See https://docs.mistral.ai/capabilities/reasoning</remarks>
         [JsonPropertyName("reasoning_effort")]
         public string ReasoningEffort { get; set; }
+
+        /// <summary>
+        /// Turns on prompt caching: requests with the same key can reuse the start of the prompt they have in common.
+        /// Use a stable id, such as the id of a conversation, and never a secret or sensitive user data.
+        /// When <c>null</c>, the field is omitted and no caching is requested.
+        /// </summary>
+        /// <remarks>A key makes a cache hit more likely, but does not guarantee one. Prompts are cached in blocks of 64 tokens, so
+        /// shorter prompts have no cache hits. The number of reused tokens is in <see cref="PromptTokensDetails.CachedTokens"/>.
+        /// See https://docs.mistral.ai/inference/conversations/advanced/prompt-caching</remarks>
+        /// <example>conversation-42</example>
+        [JsonPropertyName("prompt_cache_key")]
+        public string PromptCacheKey { get; set; }
     }
 }

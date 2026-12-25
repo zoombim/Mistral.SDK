@@ -20,5 +20,25 @@ namespace Mistral.SDK.DTOs
         /// <example>107</example>
         [JsonPropertyName("total_tokens")]
         public int TotalTokens { get; set; }
+
+        /// <summary>
+        /// Details about the prompt tokens, or <c>null</c> when the API does not return them.
+        /// </summary>
+        [JsonPropertyName("prompt_tokens_details")]
+        public PromptTokensDetails PromptTokensDetails { get; set; }
+    }
+
+    /// <summary>
+    /// Details about the prompt tokens in <see cref="Usage"/>.
+    /// </summary>
+    public class PromptTokensDetails
+    {
+        /// <summary>
+        /// The number of prompt tokens that were read from the cache, see <see cref="ChatCompletionRequest.PromptCacheKey"/>.
+        /// They are also counted in <see cref="Usage.PromptTokens"/>.
+        /// </summary>
+        /// <example>1024</example>
+        [JsonPropertyName("cached_tokens")]
+        public int? CachedTokens { get; set; }
     }
 }
