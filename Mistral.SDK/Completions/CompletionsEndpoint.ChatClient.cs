@@ -245,6 +245,7 @@ namespace Mistral.SDK.Completions
                 // Function call IDs must be in a very specific format, nine [a-zA-Z0-9] characters. Other models use other
                 // formats, so those IDs are converted. Calls and results without an ID are paired by their order.
                 // The messages can belong to the caller, so copies are changed.
+                int callsWithoutId = 0;
                 int resultsWithoutId = 0;
                 for (int i = 0; i < request.Messages.Count; i++)
                 {
@@ -258,8 +259,7 @@ namespace Mistral.SDK.Completions
                     }
                     else if (m.ToolCalls is { Count: > 0 })
                     {
-                        int callsWithoutId = 0;
-                        resultsWithoutId = 0;
+                        resultsWithoutId = callsWithoutId;
 
                         DTOs.ChatMessage copy = m.Clone();
                         copy.ToolCalls = [];
@@ -416,7 +416,8 @@ namespace Mistral.SDK.Completions
         /// </summary>
         private static string ToValidFunctionCallId(string id, ref int missingIds)
         {
-            if (string.IsNullOrEmpty(id))
+            // Mistral uses the text "null" for a call without an ID.
+            if (string.IsNullOrWhiteSpace(id) || id == "null")
             {
                 id = $"missing id {missingIds++}";
             }
