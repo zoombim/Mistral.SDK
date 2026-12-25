@@ -245,6 +245,20 @@ namespace Mistral.SDK.Common
         [JsonIgnore]
         public MethodInfo MethodInfo { get; }
 
+        /// <summary>
+        /// Creates a copy of this function that represents a single call made by the model, leaving this definition unchanged.
+        /// </summary>
+        /// <param name="id">The id of the tool call.</param>
+        /// <param name="callArguments">The arguments of the tool call.</param>
+        internal Function CreateCall(string id, JsonNode callArguments)
+        {
+            Function call = (Function)MemberwiseClone();
+            call.Id = id;
+            call.arguments = callArguments;
+            call.argumentsString = null;
+            return call;
+        }
+
         internal void CopyFrom(Function other)
         {
             if (!string.IsNullOrWhiteSpace(other.Name))

@@ -32,24 +32,7 @@ namespace Mistral.SDK.Completions
 
             var response = await HttpRequest(Url, HttpMethod.Post, request, cancellationToken).ConfigureAwait(false);
 
-            var toolCalls = new List<Common.Function>();
-            foreach (var message in response.Choices)
-            {
-                if (message.Message.ToolCalls is null) continue;
-                foreach (var returned_tool in message.Message.ToolCalls)
-                {
-                    var tool = request.Tools?.FirstOrDefault(t => t.Function.Name == returned_tool.Function.Name);
-                    if (tool != null)
-                    {
-                        tool.Function.Arguments = returned_tool.Function.Arguments;
-                        tool.Function.Id = returned_tool.Id;
-                        toolCalls.Add(tool.Function);
-                    }
-                }
-            }
-            response.ToolCalls = toolCalls;
-
-
+            response.ToolCalls = ResolveToolCalls(request, response.Choices.Select(c => c.Message));
 
             return response;
         }
@@ -64,30 +47,33 @@ namespace Mistral.SDK.Completions
             request.Stream = true;
             await foreach (var result in HttpStreamingRequest(Url, HttpMethod.Post, request, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                var toolCalls = new List<Common.Function>();
-                foreach (var message in result.Choices)
-                {
-                    if (message.Delta.ToolCalls is null) continue;
-                    foreach (var returned_tool in message.Delta.ToolCalls)
-                    {
-                        var tool = request.Tools?.FirstOrDefault(t => t.Function.Name == returned_tool.Function.Name);
-                        if (tool != null)
-                        {
-                            tool.Function.Arguments = returned_tool.Function.Arguments;
-                            tool.Function.Id = returned_tool.Id;
-                            toolCalls.Add(tool.Function);
-                        }
-                    }
-                }
-
                 result.Choices.First().Delta.Role = ChatMessage.RoleEnum.Assistant;
-                result.ToolCalls = toolCalls;
+                result.ToolCalls = ResolveToolCalls(request, result.Choices.Select(c => c.Delta));
                 yield return result;
             }
         }
 
-        
+        /// <summary>
+        /// Matches the tool calls returned by the model to the tools of the request.
+        /// Every call gets its own <see cref="Common.Function"/>, as the model can call the same tool several times and tools are reused between requests.
+        /// </summary>
+        private static List<Common.Function> ResolveToolCalls(ChatCompletionRequest request, IEnumerable<ChatMessage> messages)
+        {
+            List<Common.Function> toolCalls = new List<Common.Function>();
+            foreach (ChatMessage message in messages)
+            {
+                if (message.ToolCalls is null) continue;
+                foreach (ToolCall returnedTool in message.ToolCalls)
+                {
+                    Common.Tool tool = request.Tools?.FirstOrDefault(t => t.Function.Name == returnedTool.Function.Name);
+                    if (tool != null)
+                    {
+                        toolCalls.Add(tool.Function.CreateCall(returnedTool.Id, returnedTool.Function.Arguments));
+                    }
+                }
+            }
 
-        
+            return toolCalls;
+        }
     }
 }
