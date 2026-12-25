@@ -16,6 +16,8 @@ namespace Mistral.SDK.DTOs
 
         [JsonPropertyName("function")]
         public ToolCallParameter Function { get; set; }
+
+        internal ToolCall Clone() => (ToolCall)MemberwiseClone();
     }
 
     public class ToolCallParameter
