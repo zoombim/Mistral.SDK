@@ -118,11 +118,17 @@ namespace Mistral.SDK.Completions
                 request.Messages.Add(new DTOs.ChatMessage(DTOs.ChatMessage.RoleEnum.System, instructions));
             }
 
-            request.Messages.AddRange(chatMessages.SelectMany(m =>
-            {
-                return ToChatMessageDTO(m);
+            // Reasoning models start over after a tool result when their thinking is missing from the history, see
+            // https://docs.mistral.ai/inference/conversations/reasoning. Only the thinking of the current turn is sent back,
+            // because earlier turns may come from another model, and models without reasoning reject requests with thinking.
+            List<Microsoft.Extensions.AI.ChatMessage> history = chatMessages.ToList();
+            int lastUserMessage = history.FindLastIndex(m => m.Role == ChatRole.User);
 
-                static IEnumerable<DTOs.ChatMessage> ToChatMessageDTO(Microsoft.Extensions.AI.ChatMessage m)
+            request.Messages.AddRange(history.SelectMany((m, index) =>
+            {
+                return ToChatMessageDTO(m, includeThinking: m.Role == ChatRole.Assistant && index > lastUserMessage);
+
+                static IEnumerable<DTOs.ChatMessage> ToChatMessageDTO(Microsoft.Extensions.AI.ChatMessage m, bool includeThinking)
                 {
                     DTOs.ChatMessage.RoleEnum role =
                         m.Role == ChatRole.System ? DTOs.ChatMessage.RoleEnum.System :
@@ -133,6 +139,7 @@ namespace Mistral.SDK.Completions
                     // We collect all multimodal chunks for this message
                     List<ChatMessageContentChunk> chunks = null;
                     List<ToolCall> toolCalls = null;
+                    bool hasThinking = false;
 
                     foreach (AIContent content in m.Contents)
                     {
@@ -143,6 +150,14 @@ namespace Mistral.SDK.Completions
                                 {
                                     Text = tc.Text
                                 });
+                                break;
+
+                            case TextReasoningContent trc when includeThinking && !string.IsNullOrEmpty(trc.Text):
+                                (chunks ??= []).Add(new ChatMessageContentChunk("thinking")
+                                {
+                                    Thinking = [new ChatMessageContentChunk("text") { Text = trc.Text }]
+                                });
+                                hasThinking = true;
                                 break;
 
                             case DataContent dc:
@@ -177,13 +192,14 @@ namespace Mistral.SDK.Completions
                         {
                             Role = DTOs.ChatMessage.RoleEnum.Assistant,
                             Content = chunks is { Count: > 0 } && chunks[0].Type == "text" ? chunks[0].Text : string.Empty,
+                            ContentChunks = hasThinking ? chunks : null,
                             ToolCalls = toolCalls,
                         };
                         yield break;
                     }
 
                     // Send the main message (text or multimodal)
-                    if (chunks == null || chunks.Count == 0)
+                    if (chunks == null || chunks.All(c => c.Type == "thinking"))
                         yield break;
 
                     // optimization: if it is only a text chunk, we keep the string format (backward compatible)
