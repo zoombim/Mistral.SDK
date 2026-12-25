@@ -211,18 +211,16 @@ namespace Mistral.SDK.Completions
                 }
 
                 // System messages should be at the beginning and consolidated into one message.
-                List<DTOs.ChatMessage> systemMessages = request.Messages.Where(m => m.Role == DTOs.ChatMessage.RoleEnum.System).ToList();
-                if (systemMessages.Any(m => m.ContentChunks is { Count: > 0 } || !string.IsNullOrWhiteSpace(m.Content)))
+                // A message with several parts keeps its text in ContentChunks, so the text is taken from there.
+                string systemMessage = string.Join("\n", request.Messages
+                    .Where(m => m.Role == DTOs.ChatMessage.RoleEnum.System)
+                    .Select(m => m.ContentChunks is { Count: > 0 }
+                        ? string.Join("\n", m.ContentChunks.Where(c => c.Type == "text").Select(c => c.Text))
+                        : m.Content));
+                if (!string.IsNullOrWhiteSpace(systemMessage))
                 {
-                    DTOs.ChatMessage systemMessage = new DTOs.ChatMessage(DTOs.ChatMessage.RoleEnum.System, systemMessages[0].Content)
-                    {
-                        ContentChunks = systemMessages[0].ContentChunks
-                    };
-                    foreach (DTOs.ChatMessage other in systemMessages.Skip(1))
-                        MergeMessages(systemMessage, other);
-
                     request.Messages.RemoveAll(m => m.Role == DTOs.ChatMessage.RoleEnum.System);
-                    request.Messages.Insert(0, systemMessage);
+                    request.Messages.Insert(0, new(DTOs.ChatMessage.RoleEnum.System, systemMessage));
                 }
 
                 // Function call IDs must be in a very specific format, nine [a-zA-Z0-9] characters.
@@ -260,7 +258,7 @@ namespace Mistral.SDK.Completions
                     {
                         // When merging consecutive user messages, if one of them has ContentChunks, we merge the chunks.
                         for (int j = i + 1; j < next; j++)
-                            MergeMessages(request.Messages[i], request.Messages[j]);
+                            MergeUserMessages(request.Messages[i], request.Messages[j]);
                         request.Messages.RemoveRange(i + 1, next - (i + 1));
                     }
                 }
@@ -336,7 +334,7 @@ namespace Mistral.SDK.Completions
 
             return request;
 
-            static void MergeMessages(DTOs.ChatMessage into, DTOs.ChatMessage other)
+            static void MergeUserMessages(DTOs.ChatMessage into, DTOs.ChatMessage other)
             {
                 bool intoHasChunks = into.ContentChunks is { Count: > 0 };
                 bool otherHasChunks = other.ContentChunks is { Count: > 0 };

@@ -15,9 +15,7 @@ namespace Mistral.SDK.Tests
 
             Assert.AreEqual(2, messages.Count);
             Assert.AreEqual("system", messages[0].GetProperty("role").GetString());
-            CollectionAssert.AreEqual(
-                new[] { "instructions", "part one", "part two" },
-                messages[0].GetProperty("content").EnumerateArray().Select(c => c.GetProperty("text").GetString()).ToList());
+            Assert.AreEqual("instructions\npart one\npart two", messages[0].GetProperty("content").GetString());
             Assert.AreEqual("user", messages[1].GetProperty("role").GetString());
         }
 
