@@ -23,10 +23,10 @@ Mistral.SDK is an unofficial C# client designed for interacting with the Mistral
 
 ## Installation
 
-Install Mistral.SDK via the [NuGet](https://www.nuget.org/packages/Mistral.SDK) package manager:
+Install Wem.Mistral.SDK via the [NuGet](https://www.nuget.org/packages/Wem.Mistral.SDK) package manager:
 
 ```bash
-PM> Install-Package Mistral.SDK
+PM> Install-Package Wem.Mistral.SDK
 ```
 
 ## API Keys
