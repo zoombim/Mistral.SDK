@@ -77,6 +77,51 @@ namespace Mistral.SDK.Tests
             Assert.AreEqual("low", body.GetProperty("reasoning_effort").GetString());
         }
 
+        /// <summary>
+        /// Temporary: shows in the CI log how the API answers to each level. Replaced by a stable test before the merge.
+        /// </summary>
+        [TestMethod]
+        public async Task ProbeEffortsOnMistral()
+        {
+            IChatClient client = new MistralClient().Completions;
+            StringBuilder report = new();
+
+            foreach ((string model, string? effort) in new (string, string?)[]
+            {
+                (ModelDefinitions.MistralSmall, null),
+                (ModelDefinitions.MistralSmall, "none"),
+                (ModelDefinitions.MistralSmall, "low"),
+                (ModelDefinitions.MistralSmall, "medium"),
+                (ModelDefinitions.MistralSmall, "high"),
+                (ModelDefinitions.MistralSmall, "xhigh"),
+                (ModelDefinitions.MistralSmall, "not-a-level"),
+                ("ministral-8b-latest", "high")
+            })
+            {
+                string outcome;
+                try
+                {
+                    ChatResponse response = await client.GetResponseAsync("What is 17 * 23?", new ChatOptions
+                    {
+                        ModelId = model,
+                        MaxOutputTokens = 2048,
+                        RawRepresentationFactory = _ => new ChatCompletionRequest { ReasoningEffort = effort }
+                    });
+                    int thinking = response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>().Sum(c => c.Text.Length);
+                    outcome = $"accepted by {response.ModelId}, thinking {thinking} chars, output tokens {response.Usage?.OutputTokenCount}";
+                }
+                catch (HttpRequestException e)
+                {
+                    outcome = "rejected: " + e.Message.ReplaceLineEndings(" ");
+                }
+
+                report.AppendLine($"PROBE {model} {effort ?? "(unset)"}: {outcome}");
+                await Task.Delay(1000);
+            }
+
+            Assert.Fail(Environment.NewLine + report);
+        }
+
         private static async Task<JsonElement> GetSentBody(ChatOptions? options, bool streaming)
         {
             CapturingHandler handler = new(streaming
