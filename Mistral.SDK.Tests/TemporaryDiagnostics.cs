@@ -225,7 +225,7 @@ Rules:
                     case Way.AnswerTool:
                         body.Remove("response_format");
                         body["tool_choice"] = "any";
-                        body["tools"]!.AsArray().Add(JsonNode.Parse(@"{""type"":""function"",""function"":{""name"":""" + AnswerTool + @""",""description"":""Submits the final answer."",""strict"":true,""parameters"":" + Schema + "}}"));
+                        body["tools"]!.AsArray().Add(JsonNode.Parse(@"{""type"":""function"",""function"":{""name"":""" + AnswerTool + @""",""description"":""Submits the final answer."",""strict"":true,""parameters"":" + (variant.Scenario == Scenario.Form ? FormSchema : OrderSchema) + "}}"));
                         break;
                 }
 
