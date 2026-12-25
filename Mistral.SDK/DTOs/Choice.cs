@@ -31,7 +31,7 @@ namespace Mistral.SDK.DTOs
 
             /// <summary>
             /// Mistral ended the generation with an error, in a response with HTTP status 200.
-            /// <see cref="Completions.CompletionsEndpoint"/> throws an exception instead of returning it.
+            /// <see cref="Completions.CompletionsEndpoint"/> repeats the request once or throws a <see cref="GenerationFailedException"/>, and never returns it.
             /// </summary>
             [JsonPropertyName("error")]
             Error = 5
