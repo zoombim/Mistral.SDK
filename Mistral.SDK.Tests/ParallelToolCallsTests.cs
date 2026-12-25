@@ -49,6 +49,48 @@ namespace Mistral.SDK.Tests
             Assert.AreEqual(expected, GetSerializedParallelToolCalls(handler.RequestBody));
         }
 
+        [TestMethod]
+        public async Task TestChatClientKeepsResultsOfParallelToolCallsTogether()
+        {
+            List<string?> roles = await SendAndGetRolesAsync(
+                new(ChatRole.User, "What is the weather in Paris and Rome?"),
+                new(ChatRole.Assistant,
+                [
+                    new FunctionCallContent("callparis", "get_weather", new Dictionary<string, object?> { ["city"] = "Paris" }),
+                    new FunctionCallContent("callrome1", "get_weather", new Dictionary<string, object?> { ["city"] = "Rome" })
+                ]),
+                new(ChatRole.Tool,
+                [
+                    new FunctionResultContent("callparis", "sunny"),
+                    new FunctionResultContent("callrome1", "rainy")
+                ]));
+
+            CollectionAssert.AreEqual(new[] { "user", "assistant", "tool", "tool" }, roles);
+        }
+
+        [TestMethod]
+        public async Task TestChatClientAddsAssistantMessageBetweenToolResultAndUserMessage()
+        {
+            List<string?> roles = await SendAndGetRolesAsync(
+                new(ChatRole.User, "What is the weather in Paris?"),
+                new(ChatRole.Assistant, [new FunctionCallContent("callparis", "get_weather", new Dictionary<string, object?> { ["city"] = "Paris" })]),
+                new(ChatRole.Tool, [new FunctionResultContent("callparis", "sunny")]),
+                new(ChatRole.User, "And in Rome?"));
+
+            CollectionAssert.AreEqual(new[] { "user", "assistant", "tool", "assistant", "user" }, roles);
+        }
+
+        private static async Task<List<string?>> SendAndGetRolesAsync(params Microsoft.Extensions.AI.ChatMessage[] messages)
+        {
+            CapturingHandler handler = new CapturingHandler();
+            IChatClient client = new MistralClient(new APIAuthentication("test"), new HttpClient(handler)).Completions;
+
+            await client.GetResponseAsync(messages, new ChatOptions { ModelId = ModelDefinitions.MistralSmall });
+
+            using JsonDocument document = JsonDocument.Parse(handler.RequestBody);
+            return document.RootElement.GetProperty("messages").EnumerateArray().Select(m => m.GetProperty("role").GetString()).ToList();
+        }
+
         private static bool GetSerializedParallelToolCalls(string json)
         {
             using JsonDocument document = JsonDocument.Parse(json);
