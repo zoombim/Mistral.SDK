@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mistral.SDK.DTOs;
@@ -64,12 +65,18 @@ namespace Mistral.SDK.Converters
                 else if (contentEl.ValueKind == JsonValueKind.Array)
                 {
                     msg.ContentChunks = JsonSerializer.Deserialize<List<ChatMessageContentChunk>>(contentEl.GetRawText(), options);
-                    msg.Content ??= string.Empty;
+                    msg.Content = GetText(msg.ContentChunks);
                 }
             }
 
             return msg;
         }
+
+        /// <summary>
+        /// Joins the text of the <c>text</c> chunks. Other chunks, such as <c>thinking</c>, are left out.
+        /// </summary>
+        internal static string GetText(IEnumerable<ChatMessageContentChunk> chunks) =>
+            string.Concat(chunks.Where(c => c.Type == "text").Select(c => c.Text));
 
         public override void Write(Utf8JsonWriter writer, ChatMessage value, JsonSerializerOptions options)
         {

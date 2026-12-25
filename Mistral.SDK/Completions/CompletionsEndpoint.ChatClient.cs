@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Threading;
 using Microsoft.Extensions.AI;
+using Mistral.SDK.Converters;
 using Mistral.SDK.DTOs;
 using System.Text.Json.Serialization;
 using System.Text.Json;
@@ -351,10 +352,14 @@ namespace Mistral.SDK.Completions
 
                 static void AppendAsChunks(List<ChatMessageContentChunk> target, DTOs.ChatMessage msg)
                 {
-                    if (!string.IsNullOrEmpty(msg.Content))
+                    bool hasChunks = msg.ContentChunks is { Count: > 0 };
+
+                    // Content of a deserialized message repeats the text of its chunks, so it is not added twice.
+                    if (!string.IsNullOrEmpty(msg.Content) &&
+                        !(hasChunks && msg.Content == ChatMessageJsonConverter.GetText(msg.ContentChunks)))
                         target.Add(new ChatMessageContentChunk("text") { Text = msg.Content });
 
-                    if (msg.ContentChunks is { Count: > 0 })
+                    if (hasChunks)
                         target.AddRange(msg.ContentChunks);
                 }
             }

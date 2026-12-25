@@ -103,7 +103,8 @@ namespace Mistral.SDK.Tests
             Assert.AreEqual("text", message.ContentChunks[1].Type);
             Assert.AreEqual("Here is my response.", message.ContentChunks[1].Text);
 
-            Assert.AreEqual(string.Empty, message.Content);
+            // Content has the text of the reply, without the thinking
+            Assert.AreEqual("Here is my response.", message.Content);
         }
 
         [TestMethod]
@@ -192,6 +193,7 @@ namespace Mistral.SDK.Tests
             Assert.AreEqual(1, delta.ContentChunks.Count);
             Assert.AreEqual("text", delta.ContentChunks[0].Type);
             Assert.AreEqual("Streaming text...", delta.ContentChunks[0].Text);
+            Assert.AreEqual("Streaming text...", delta.Content);
         }
 
         [TestMethod]
@@ -246,6 +248,61 @@ namespace Mistral.SDK.Tests
             var textContent = contents[1] as TextContent;
             Assert.IsNotNull(textContent);
             Assert.AreEqual("Here is my response.", textContent.Text);
+        }
+
+        [TestMethod]
+        public void TestContentConverterJoinsTextChunksIntoContent()
+        {
+            string json = @"{
+                ""role"": ""assistant"",
+                ""content"": [
+                    { ""type"": ""text"", ""text"": ""{\""result\"":"" },
+                    { ""type"": ""text"", ""text"": "" \""hello world\""}"" }
+                ]
+            }";
+
+            ChatMessage? message = JsonSerializer.Deserialize<ChatMessage>(json, MistralClient.JsonSerializationOptions);
+
+            Assert.AreEqual(@"{""result"": ""hello world""}", message.Content);
+            Assert.AreEqual(2, message.ContentChunks.Count);
+        }
+
+        [TestMethod]
+        public async Task TestMergedUserMessagesDoNotRepeatChunkText()
+        {
+            ChatMessage? chunked = JsonSerializer.Deserialize<ChatMessage>(
+                @"{ ""role"": ""user"", ""content"": [ { ""type"": ""text"", ""text"": ""first question"" } ] }",
+                MistralClient.JsonSerializationOptions);
+
+            CapturingHandler handler = new CapturingHandler();
+            using HttpClient httpClient = new HttpClient(handler);
+            IChatClient client = new MistralClient(new APIAuthentication("test-key"), httpClient).Completions;
+
+            await client.GetResponseAsync("second question", new ChatOptions
+            {
+                ModelId = ModelDefinitions.MistralSmall,
+                RawRepresentationFactory = _ => new ChatCompletionRequest { Messages = [chunked] }
+            });
+
+            using JsonDocument request = JsonDocument.Parse(handler.RequestBody);
+            List<string?> texts = request.RootElement.GetProperty("messages")[0].GetProperty("content")
+                .EnumerateArray().Select(c => c.GetProperty("text").GetString()).ToList();
+
+            CollectionAssert.AreEqual(new[] { "first question", "second question" }, texts);
+        }
+
+        private sealed class CapturingHandler : HttpMessageHandler
+        {
+            public string RequestBody { get; private set; } = string.Empty;
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            {
+                RequestBody = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    Content = new StringContent(@"{ ""id"": ""test123"", ""choices"": [ { ""index"": 0, ""message"": { ""role"": ""assistant"", ""content"": ""ok"" } } ] }")
+                };
+            }
         }
     }
 }
