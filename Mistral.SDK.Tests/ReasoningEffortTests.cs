@@ -2,6 +2,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
+using Mistral.SDK.Completions;
 using Mistral.SDK.DTOs;
 
 namespace Mistral.SDK.Tests
@@ -77,17 +78,85 @@ namespace Mistral.SDK.Tests
             Assert.AreEqual("low", body.GetProperty("reasoning_effort").GetString());
         }
 
+        [TestMethod]
+        [DataRow(ReasoningEffortLevels.None, false)]
+        [DataRow(ReasoningEffortLevels.None, true)]
+        [DataRow(ReasoningEffortLevels.Minimal, false)]
+        [DataRow(ReasoningEffortLevels.Minimal, true)]
+        [DataRow(ReasoningEffortLevels.Low, false)]
+        [DataRow(ReasoningEffortLevels.Low, true)]
+        [DataRow(ReasoningEffortLevels.Medium, false)]
+        [DataRow(ReasoningEffortLevels.Medium, true)]
+        [DataRow(ReasoningEffortLevels.High, false)]
+        [DataRow(ReasoningEffortLevels.High, true)]
+        [DataRow(ReasoningEffortLevels.XHigh, false)]
+        [DataRow(ReasoningEffortLevels.XHigh, true)]
+        [DataRow(ReasoningEffortLevels.Max, false)]
+        [DataRow(ReasoningEffortLevels.Max, true)]
+        public async Task TestLevelOfAdditionalPropertiesIsSent(string level, bool streaming)
+        {
+            JsonElement body = await GetSentBody(new ChatOptions { AdditionalProperties = ToAdditionalProperties(level) }, streaming);
+
+            Assert.AreEqual(level, body.GetProperty("reasoning_effort").GetString());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestLevelOfAdditionalPropertiesWinsOverEffort(bool streaming)
+        {
+            JsonElement body = await GetSentBody(new ChatOptions
+            {
+                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low },
+                AdditionalProperties = ToAdditionalProperties(ReasoningEffortLevels.Max)
+            }, streaming);
+
+            Assert.AreEqual("max", body.GetProperty("reasoning_effort").GetString());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task TestEffortOfRawRequestWinsOverAdditionalProperties(bool streaming)
+        {
+            JsonElement body = await GetSentBody(new ChatOptions
+            {
+                AdditionalProperties = ToAdditionalProperties(ReasoningEffortLevels.Max),
+                RawRepresentationFactory = _ => new ChatCompletionRequest { ReasoningEffort = ReasoningEffortLevels.Minimal }
+            }, streaming);
+
+            Assert.AreEqual("minimal", body.GetProperty("reasoning_effort").GetString());
+        }
+
+        [TestMethod]
+        [DataRow("")]
+        [DataRow(" ")]
+        [DataRow(5)]
+        [DataRow(true)]
+        public async Task TestInvalidLevelOfAdditionalPropertiesIsIgnored(object level)
+        {
+            JsonElement body = await GetSentBody(new ChatOptions
+            {
+                Reasoning = new ReasoningOptions { Effort = ReasoningEffort.Low },
+                AdditionalProperties = ToAdditionalProperties(level)
+            }, streaming: false);
+
+            Assert.AreEqual("low", body.GetProperty("reasoning_effort").GetString());
+        }
+
         /// <summary>
         /// Models accept different levels, and that changes over time. A known level that the model does not support is a
         /// 400 (BadRequest), but a name that Mistral does not know is a 422 (UnprocessableEntity), which fails this test.
         /// </summary>
         [TestMethod]
-        [DataRow(ReasoningEffort.None)]
-        [DataRow(ReasoningEffort.Low)]
-        [DataRow(ReasoningEffort.Medium)]
-        [DataRow(ReasoningEffort.High)]
-        [DataRow(ReasoningEffort.ExtraHigh)]
-        public async Task TestMistralKnowsEffort(ReasoningEffort effort)
+        [DataRow(ReasoningEffortLevels.None)]
+        [DataRow(ReasoningEffortLevels.Minimal)]
+        [DataRow(ReasoningEffortLevels.Low)]
+        [DataRow(ReasoningEffortLevels.Medium)]
+        [DataRow(ReasoningEffortLevels.High)]
+        [DataRow(ReasoningEffortLevels.XHigh)]
+        [DataRow(ReasoningEffortLevels.Max)]
+        public async Task TestMistralKnowsLevel(string level)
         {
             IChatClient client = new MistralClient().Completions;
 
@@ -97,14 +166,17 @@ namespace Mistral.SDK.Tests
                 {
                     ModelId = ModelDefinitions.MistralSmall,
                     MaxOutputTokens = 256,
-                    Reasoning = new ReasoningOptions { Effort = effort }
+                    AdditionalProperties = ToAdditionalProperties(level)
                 });
             }
-            catch (HttpRequestException e) when (e.Message.Contains("BadRequest") && e.Message.Contains("reasoning_effort"))
+            catch (HttpRequestException e) when (e.Message.Contains("BadRequest") && e.Message.Contains("reasoning", StringComparison.OrdinalIgnoreCase))
             {
                 // The model does not support this level, but Mistral knows its name.
             }
         }
+
+        private static AdditionalPropertiesDictionary ToAdditionalProperties(object level) =>
+            new() { [CompletionsEndpoint.ReasoningEffortOption] = level };
 
         private static async Task<JsonElement> GetSentBody(ChatOptions? options, bool streaming)
         {

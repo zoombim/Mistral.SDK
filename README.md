@@ -206,7 +206,17 @@ ChatResponse response = await client.GetResponseAsync("How many prime numbers ar
 Console.WriteLine(string.Concat(response.Messages.SelectMany(m => m.Contents).OfType<TextReasoningContent>()));
 Console.WriteLine(response.Text);
 ```
-`Reasoning.Effort` is sent as `reasoning_effort`: `none`, `low`, `medium`, `high` or `xhigh`. Not every model accepts every level, see the [Mistral docs](https://docs.mistral.ai/capabilities/reasoning). The SDK sends the level you ask for and does not change it to another one, so the API returns an error when the model does not accept it.
+`Reasoning.Effort` is sent as `reasoning_effort`: `none`, `low`, `medium`, `high` or `xhigh`. Mistral also knows `minimal` and `max`, which `Reasoning.Effort` does not have. Any level of `ReasoningEffortLevels` can be set in `AdditionalProperties`, where it wins over `Reasoning.Effort`:
+
+```csharp
+ChatOptions options = new()
+{
+    ModelId = ModelDefinitions.MistralSmall,
+    AdditionalProperties = new() { [CompletionsEndpoint.ReasoningEffortOption] = ReasoningEffortLevels.Max }
+};
+```
+
+Not every model accepts every level, see the [Mistral docs](https://docs.mistral.ai/capabilities/reasoning). The SDK sends the level you ask for and does not change it to another one, so the API returns an error when the model does not accept it.
 
 Please see the integration tests for even more examples.
 
