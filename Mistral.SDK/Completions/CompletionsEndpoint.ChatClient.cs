@@ -17,6 +17,12 @@ namespace Mistral.SDK.Completions
     {
         private static readonly Regex s_validFunctionCallIdRegex = new("^[a-zA-Z0-9]{9}$");
 
+        /// <summary>
+        /// The key in <see cref="ChatOptions.AdditionalProperties"/> that sets <see cref="ChatCompletionRequest.PromptCacheKey"/>.
+        /// The value has to be a non-empty string, anything else is ignored.
+        /// </summary>
+        public const string PromptCacheKeyOption = "prompt_cache_key";
+
         async Task<ChatResponse> IChatClient.GetResponseAsync(
             IEnumerable<Microsoft.Extensions.AI.ChatMessage> messages, ChatOptions options, CancellationToken cancellationToken)
         {
@@ -36,12 +42,7 @@ namespace Mistral.SDK.Completions
 
             if (response.Usage is { } usage)
             {
-                completion.Usage = new UsageDetails()
-                {
-                    InputTokenCount = usage.PromptTokens,
-                    OutputTokenCount = usage.CompletionTokens,
-                    TotalTokenCount = usage.TotalTokens
-                };
+                completion.Usage = ToUsageDetails(usage);
             }
 
             return completion;
@@ -89,12 +90,7 @@ namespace Mistral.SDK.Completions
                     {
                         Contents = new List<AIContent>()
                         {
-                            new UsageContent(new UsageDetails()
-                            {
-                                InputTokenCount = usage.PromptTokens,
-                                OutputTokenCount = usage.CompletionTokens,
-                                TotalTokenCount = usage.TotalTokens
-                            })
+                            new UsageContent(ToUsageDetails(usage))
                         },
                         MessageId = response.Id,
                         ModelId = response.Model,
@@ -303,6 +299,7 @@ namespace Mistral.SDK.Completions
             request.Temperature ??= (decimal?)options?.Temperature;
             request.TopP ??= (decimal?)options?.TopP;
             request.MaxTokens ??= options?.MaxOutputTokens;
+            request.PromptCacheKey ??= GetPromptCacheKey(options);
             request.ParallelToolCalls = options?.AllowMultipleToolCalls ?? request.ParallelToolCalls;
             request.RandomSeed ??= (int?)options?.Seed;
 
@@ -406,6 +403,21 @@ namespace Mistral.SDK.Completions
 
             return contents;
         }
+
+        private static string GetPromptCacheKey(ChatOptions options)
+        {
+            // Read as object, because TryGetValue<string> converts other types to a string.
+            return options?.AdditionalProperties?.TryGetValue(PromptCacheKeyOption, out object value) == true &&
+                value is string key && !string.IsNullOrWhiteSpace(key) ? key : null;
+        }
+
+        private static UsageDetails ToUsageDetails(Usage usage) => new UsageDetails()
+        {
+            InputTokenCount = usage.PromptTokens,
+            OutputTokenCount = usage.CompletionTokens,
+            TotalTokenCount = usage.TotalTokens,
+            CachedInputTokenCount = usage.PromptTokensDetails?.CachedTokens
+        };
 
         private static void AddMessageContents(DTOs.ChatMessage message, IList<AIContent> target)
         {

@@ -15,6 +15,7 @@ Mistral.SDK is an unofficial C# client designed for interacting with the Mistral
   - [Non-Streaming Call](#non-streaming-call)
   - [Streaming Call](#streaming-call)
   - [IChatClient](#ichatclient)
+  - [Prompt Caching](#prompt-caching)
   - [List Models](#list-models)
   - [Embeddings](#embeddings)
   - [Function Calling](#function-calling)
@@ -195,6 +196,37 @@ Assert.IsTrue(
 
 ```
 Please see the integration tests for even more examples.
+
+### Prompt Caching
+
+Mistral can reuse the start of a prompt that it has seen before, such as the history of a conversation. Reused tokens cost 10% of the normal input price for most models, and the response can be faster. See the [Mistral docs](https://docs.mistral.ai/inference/conversations/advanced/prompt-caching). To turn this on, send the same key with all requests that start with the same prompt:
+
+```csharp
+MistralClient client = new MistralClient();
+ChatCompletionRequest request = new ChatCompletionRequest(ModelDefinitions.MistralLarge, messages)
+{
+    PromptCacheKey = "conversation-42"
+};
+ChatCompletionResponse response = await client.Completions.GetCompletionAsync(request);
+
+//the number of reused tokens, null when Mistral does not return it
+Console.WriteLine(response.Usage.PromptTokensDetails?.CachedTokens);
+```
+
+The same with `IChatClient`:
+
+```csharp
+IChatClient client = new MistralClient().Completions;
+ChatResponse response = await client.GetResponseAsync(messages, new ChatOptions
+{
+    ModelId = ModelDefinitions.MistralLarge,
+    AdditionalProperties = new() { [CompletionsEndpoint.PromptCacheKeyOption] = "conversation-42" }
+});
+
+Console.WriteLine(response.Usage?.CachedInputTokenCount);
+```
+
+Use a stable id as the key, such as the id of the conversation. Do not put secrets or sensitive user data in it. A key does not guarantee that tokens are reused, and prompts of fewer than 64 tokens never are. Without a key, the SDK does not ask for caching.
 
 ### List Models
 
