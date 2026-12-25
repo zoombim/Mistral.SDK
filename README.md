@@ -15,6 +15,7 @@ Mistral.SDK is an unofficial C# client designed for interacting with the Mistral
   - [Non-Streaming Call](#non-streaming-call)
   - [Streaming Call](#streaming-call)
   - [IChatClient](#ichatclient)
+  - [Web Search](#web-search)
   - [List Models](#list-models)
   - [Embeddings](#embeddings)
   - [Function Calling](#function-calling)
@@ -195,6 +196,51 @@ Assert.IsTrue(
 
 ```
 Please see the integration tests for even more examples.
+
+### Web Search
+
+Add a `HostedWebSearchTool` to let the model search the web. It works with and without streaming, and together with your own functions:
+
+```csharp
+IChatClient client = new MistralClient().Completions
+    .AsBuilder()
+    .UseFunctionInvocation()
+    .Build();
+
+ChatOptions options = new()
+{
+    ModelId = ModelDefinitions.MistralSmall,
+    Tools = [new HostedWebSearchTool()]
+};
+
+ChatResponse response = await client.GetResponseAsync("Who won the last European Football cup?", options);
+Console.WriteLine(response.Text);
+
+List<AIContent> contents = response.Messages.SelectMany(m => m.Contents).ToList();
+
+//the web pages that the answer cites
+foreach (CitationAnnotation citation in contents.SelectMany(c => c.Annotations ?? []).OfType<CitationAnnotation>())
+{
+    Console.WriteLine($"{citation.Title}: {citation.Url}");
+}
+
+//all web pages that the searches found
+foreach (UriContent page in contents.OfType<WebSearchToolResultContent>().SelectMany(r => r.Outputs).OfType<UriContent>())
+{
+    Console.WriteLine($"{page.AdditionalProperties?["title"]}: {page.Uri}");
+}
+```
+
+Good to know:
+
+- Web search can cost extra: Mistral [bills built-in tools separately](https://docs.mistral.ai/admin/billing-usage/studio-pricing) from the tokens. `response.Usage.AdditionalCounts` has the number of searches (`web_search`) and the tokens of their results (`connector_tokens`).
+- These requests go to `/v1/conversations`, because `/v1/chat/completions` has no web search. Mistral is asked not to store the conversation (`store: false`), so send the full history each time, as usual.
+- A `CitationAnnotation` belongs to the text before it. In a stream it arrives right after that text, in a content of its own.
+- Not every model gives citations. Mistral Large can put markers such as `[search-result://O2w2uYzN]` in its text instead. The found pages have their id in the same form in `AdditionalProperties["id"]`.
+- Searches are not sent back to the model, only the text of earlier answers. When the model searches and calls a function in the same response, it can search again after the function result.
+- Prompt caching does not work on this endpoint, so a prompt cache key has no effect.
+- Mistral gives no finish reason here. An answer that was cut off by `MaxOutputTokens` also ends with `ChatFinishReason.Stop`.
+- A `NotSupportedException` is thrown for what this endpoint does not accept: `ConversationId`, `TopK`, `AllowMultipleToolCalls = false`, `SafePrompt`, required tool modes, settings on the `HostedWebSearchTool`, and other hosted tools.
 
 ### List Models
 
