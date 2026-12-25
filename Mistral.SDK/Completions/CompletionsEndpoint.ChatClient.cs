@@ -136,7 +136,6 @@ namespace Mistral.SDK.Completions
                     // We collect all multimodal chunks for this message
                     List<ChatMessageContentChunk> chunks = null;
                     List<ToolCall> toolCalls = null;
-                    bool hasThinking = false;
 
                     foreach (AIContent content in m.Contents)
                     {
@@ -154,7 +153,6 @@ namespace Mistral.SDK.Completions
                                 {
                                     Thinking = [new ChatMessageContentChunk("text") { Text = trc.Text }]
                                 });
-                                hasThinking = true;
                                 break;
 
                             case DataContent dc:
@@ -185,11 +183,14 @@ namespace Mistral.SDK.Completions
 
                     if (toolCalls is { Count: > 0 })
                     {
+                        // A single text chunk keeps the string format, anything else is sent as an array.
+                        bool isSingleText = chunks is { Count: 1 } && chunks[0].Type == "text";
+
                         yield return new DTOs.ChatMessage
                         {
                             Role = DTOs.ChatMessage.RoleEnum.Assistant,
-                            Content = chunks is { Count: > 0 } && chunks[0].Type == "text" ? chunks[0].Text : string.Empty,
-                            ContentChunks = hasThinking ? chunks : null,
+                            Content = isSingleText ? chunks[0].Text : string.Empty,
+                            ContentChunks = isSingleText ? null : chunks,
                             ToolCalls = toolCalls,
                         };
                         yield break;
