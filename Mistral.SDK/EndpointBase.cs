@@ -193,11 +193,17 @@ namespace Mistral.SDK
                             value = value.Substring(1);
 
                         currentEvent.Data = currentEvent.Data == null ? value : currentEvent.Data + "\n" + value;
+
+                        // The answer is complete. The server may hold the response open, so nothing more is read, not even the blank line.
+                        if (currentEvent.Data.Trim() == "[DONE]")
+                        {
+                            yield break;
+                        }
                     }
                 }
                 else // an empty line, or the end of the body, indicates the end of an event
                 {
-                    if (string.IsNullOrWhiteSpace(currentEvent.Data) || currentEvent.Data.Trim() == "[DONE]")
+                    if (string.IsNullOrWhiteSpace(currentEvent.Data))
                     {
                         currentEvent = new SseEvent();
                         continue;
