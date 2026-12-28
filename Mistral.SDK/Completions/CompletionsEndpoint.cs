@@ -58,7 +58,8 @@ namespace Mistral.SDK.Completions
             request.Stream = true;
             await foreach (var result in StreamWithRetryAsync(request, cancellationToken).ConfigureAwait(false))
             {
-                result.Choices.First().Delta.Role = ChatMessage.RoleEnum.Assistant;
+                if (result.Choices.Count > 0)
+                    result.Choices[0].Delta.Role = ChatMessage.RoleEnum.Assistant;
                 result.ToolCalls = ResolveToolCalls(request, result.Choices.Select(c => c.Delta));
                 yield return result;
             }
@@ -81,6 +82,8 @@ namespace Mistral.SDK.Completions
 
                 await foreach (ChatCompletionResponse result in HttpStreamingRequest(Url, HttpMethod.Post, request, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
+                    FillMissingChoicesAndDeltas(result);
+
                     if (!hasContent && !retried && GenerationFailed(result))
                     {
                         heldBack.Clear();
@@ -105,6 +108,16 @@ namespace Mistral.SDK.Completions
 
             foreach (ChatCompletionResponse chunk in heldBack)
                 yield return chunk;
+        }
+
+        /// <summary>
+        /// Gives a streamed chunk without choices, such as a chunk that only has the usage, an empty list, and a choice without a delta an empty delta.
+        /// </summary>
+        private static void FillMissingChoicesAndDeltas(ChatCompletionResponse chunk)
+        {
+            chunk.Choices ??= new List<Choice>();
+            foreach (Choice choice in chunk.Choices)
+                choice.Delta ??= new ChatMessage();
         }
 
         /// <summary>
