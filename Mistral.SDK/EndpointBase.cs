@@ -169,6 +169,9 @@ namespace Mistral.SDK
             using StreamReader reader = new StreamReader(stream);
             string line;
             SseEvent currentEvent = new SseEvent();
+            bool isDone = false;
+            HashSet<int> seenChoices = new HashSet<int>();
+            HashSet<int> finishedChoices = new HashSet<int>();
             
 #if NET8_0_OR_GREATER
             while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null)
@@ -179,6 +182,7 @@ namespace Mistral.SDK
                 if (!string.IsNullOrEmpty(line))
                 {
                     currentEvent.Data = line.Substring("data:".Length).Trim();
+                    isDone = isDone || currentEvent.Data == "[DONE]";
                 }
                 else // an empty line indicates the end of an event
                 {
@@ -191,6 +195,14 @@ namespace Mistral.SDK
                         var res = await JsonSerializer.DeserializeAsync<ChatCompletionResponse>(
                             new MemoryStream(Encoding.UTF8.GetBytes(currentEvent.Data)), cancellationToken: cancellationToken)
                             .ConfigureAwait(false);
+
+                        foreach (Choice choice in res?.Choices ?? new List<Choice>())
+                        {
+                            seenChoices.Add(choice.Index);
+                            if (choice.FinishReason != null)
+                                finishedChoices.Add(choice.Index);
+                        }
+
                         yield return res;
                     }
                     else if (currentEvent.EventType != null)
@@ -204,6 +216,12 @@ namespace Mistral.SDK
                     // Reset the current event for the next one
                     currentEvent = new SseEvent();
                 }
+            }
+
+            // Without [DONE], the stream is complete only when every choice has a finish_reason
+            if (!isDone && (seenChoices.Count == 0 || finishedChoices.Count < seenChoices.Count))
+            {
+                throw new IOException("The streamed response ended before it was complete.");
             }
         }
     }
