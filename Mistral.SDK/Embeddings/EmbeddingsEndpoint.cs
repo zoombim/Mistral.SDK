@@ -28,7 +28,7 @@ namespace Mistral.SDK.Embeddings
         /// </summary>
         public async Task<EmbeddingResponse> GetEmbeddingsAsync(EmbeddingRequest request, CancellationToken cancellationToken = default)
         {
-            var response = await HttpRequestRaw(Url, HttpMethod.Post, request, cancellationToken: cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await HttpRequestRaw(Url, HttpMethod.Post, request, cancellationToken: cancellationToken).ConfigureAwait(false);
             
 #if NET8_0_OR_GREATER
             string resultAsString = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);

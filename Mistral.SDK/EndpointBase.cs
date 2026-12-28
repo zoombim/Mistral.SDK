@@ -75,7 +75,7 @@ namespace Mistral.SDK
 
         protected async Task<ChatCompletionResponse> HttpRequest(string url = null, HttpMethod verb = null, object postData = null, CancellationToken cancellationToken = default)
         {
-            var response = await HttpRequestRaw(url, verb, postData, cancellationToken: cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await HttpRequestRaw(url, verb, postData, cancellationToken: cancellationToken).ConfigureAwait(false);
 #if NET8_0_OR_GREATER
             string resultAsString = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
 #else
@@ -136,6 +136,10 @@ namespace Mistral.SDK
                         "Additionally, the following error was thrown when attempting to read the response content: " +
                         e.ToString();
                 }
+                finally
+                {
+                    response.Dispose();
+                }
 
                 if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
                 {
@@ -158,7 +162,7 @@ namespace Mistral.SDK
 
         protected async IAsyncEnumerable<ChatCompletionResponse> HttpStreamingRequest(string url = null, HttpMethod verb = null, object postData = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
-            var response = await HttpRequestRaw(url, verb, postData, true, cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await HttpRequestRaw(url, verb, postData, true, cancellationToken).ConfigureAwait(false);
 
 
 #if NET8_0_OR_GREATER
