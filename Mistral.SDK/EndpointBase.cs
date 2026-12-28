@@ -19,6 +19,7 @@ namespace Mistral.SDK
     public abstract class EndpointBase
     {
         private const string UserAgent = "tghamm/mistral_sdk";
+        private const int MaxUnknownTextLength = 2000;
 
         /// <summary>
         /// The internal reference to the Client, mostly used for authentication
@@ -169,6 +170,8 @@ namespace Mistral.SDK
             using StreamReader reader = new StreamReader(stream);
             string line;
             SseEvent currentEvent = new SseEvent();
+            bool hasData = false;
+            StringBuilder unknownText = new StringBuilder();
             
 #if NET8_0_OR_GREATER
             while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null)
@@ -176,11 +179,19 @@ namespace Mistral.SDK
             while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
 #endif
             {
-                if (!string.IsNullOrEmpty(line))
+                if (!string.IsNullOrEmpty(line) && !IsEventStreamLine(line))
                 {
+                    // Kept for the exception below, in case the response turns out not to be an event stream
+                    if (unknownText.Length > 0 && unknownText.Length < MaxUnknownTextLength)
+                        unknownText.Append('\n');
+                    unknownText.Append(line, 0, Math.Min(line.Length, MaxUnknownTextLength - unknownText.Length));
+                }
+                else if (!string.IsNullOrEmpty(line))
+                {
+                    hasData = hasData || line.StartsWith("data:", StringComparison.Ordinal);
                     currentEvent.Data = line.Substring("data:".Length).Trim();
                 }
-                else // an empty line indicates the end of an event
+                else if (currentEvent.Data != null) // an empty line indicates the end of an event
                 {
                     if (currentEvent.Data == "[DONE]")
                     {
@@ -205,6 +216,21 @@ namespace Mistral.SDK
                     currentEvent = new SseEvent();
                 }
             }
+
+            if (!hasData && unknownText.Length > 0)
+            {
+                throw new HttpRequestException($"The response from {(string.IsNullOrEmpty(url) ? Url : url)} is not an event stream. Content: {unknownText}");
+            }
         }
+
+        /// <summary>
+        /// Whether a line is a field or a comment of an event stream. A proxy can answer with something else, such as a JSON object or an HTML page.
+        /// </summary>
+        private static bool IsEventStreamLine(string line) =>
+            line.StartsWith("data:", StringComparison.Ordinal) ||
+            line.StartsWith("event:", StringComparison.Ordinal) ||
+            line.StartsWith("id:", StringComparison.Ordinal) ||
+            line.StartsWith("retry:", StringComparison.Ordinal) ||
+            line.StartsWith(":", StringComparison.Ordinal);
     }
 }
