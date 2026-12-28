@@ -19,6 +19,7 @@ namespace Mistral.SDK
     public abstract class EndpointBase
     {
         private const string UserAgent = "tghamm/mistral_sdk";
+        private const int MaxUnknownTextLength = 2000;
 
         /// <summary>
         /// The internal reference to the Client, mostly used for authentication
@@ -232,6 +233,8 @@ namespace Mistral.SDK
             SseEvent currentEvent = new SseEvent();
             HashSet<int> seenChoices = new HashSet<int>();
             HashSet<int> finishedChoices = new HashSet<int>();
+            bool hasData = false;
+            StringBuilder unknownText = new StringBuilder();
             
 #if NET8_0_OR_GREATER
             while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null || currentEvent.Data != null)
@@ -252,6 +255,8 @@ namespace Mistral.SDK
 
                     if (field == "data")
                     {
+                        hasData = true;
+
                         if (value.StartsWith(" ", StringComparison.Ordinal))
                             value = value.Substring(1);
 
@@ -262,6 +267,13 @@ namespace Mistral.SDK
                         {
                             yield break;
                         }
+                    }
+                    else if (field is not ("" or "event" or "id" or "retry"))
+                    {
+                        // Kept for the exception below, in case the response turns out not to be an event stream
+                        if (unknownText.Length > 0 && unknownText.Length < MaxUnknownTextLength)
+                            unknownText.Append('\n');
+                        unknownText.Append(line, 0, Math.Min(line.Length, MaxUnknownTextLength - unknownText.Length));
                     }
                 }
                 else // an empty line, or the end of the body, indicates the end of an event
@@ -301,6 +313,11 @@ namespace Mistral.SDK
                     // Reset the current event for the next one
                     currentEvent = new SseEvent();
                 }
+            }
+
+            if (!hasData && unknownText.Length > 0)
+            {
+                throw new HttpRequestException($"The response from {(string.IsNullOrEmpty(url) ? Url : url)} is not an event stream. Content: {unknownText}");
             }
 
             // The body ended without [DONE], so the stream is complete only when every choice has a finish_reason
