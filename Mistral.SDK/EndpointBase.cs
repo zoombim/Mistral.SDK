@@ -173,7 +173,7 @@ namespace Mistral.SDK
 #if NET8_0_OR_GREATER
             while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null)
 #else
-            while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+            while ((line = await ReadStreamLineAsync(reader, response, cancellationToken).ConfigureAwait(false)) != null)
 #endif
             {
                 if (!string.IsNullOrEmpty(line))
@@ -205,6 +205,44 @@ namespace Mistral.SDK
                     currentEvent = new SseEvent();
                 }
             }
+        }
+
+        /// <summary>
+        /// Reads one line and stops waiting as soon as the token is cancelled. For netstandard2.0, where
+        /// <see cref="StreamReader"/> has no ReadLineAsync that takes a token; compiled for every target so that it can be tested.
+        /// </summary>
+        /// <param name="reader">The reader over the body of the response</param>
+        /// <param name="response">The response, which is disposed on cancellation to abort the read</param>
+        /// <param name="cancellationToken">The token of the caller</param>
+        /// <returns>The line, or null at the end of the body</returns>
+        /// <exception cref="OperationCanceledException">Thrown if the token is cancelled before a line was read.</exception>
+        internal static async Task<string> ReadStreamLineAsync(StreamReader reader, HttpResponseMessage response, CancellationToken cancellationToken)
+        {
+            if (cancellationToken.IsCancellationRequested)
+            {
+                response.Dispose();
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            Task<string> read = reader.ReadLineAsync();
+            TaskCompletionSource<bool> cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            using (cancellationToken.Register(() => cancelled.TrySetResult(true)))
+            {
+                await Task.WhenAny(read, cancelled.Task).ConfigureAwait(false);
+            }
+
+            // A line that was read is returned, also when the token was cancelled at the same time
+            if (read.Status != TaskStatus.RanToCompletion && cancellationToken.IsCancellationRequested)
+            {
+                // Nobody awaits the abandoned read any more, so its exception is observed here
+                _ = read.ContinueWith(task => _ = task.Exception, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                response.Dispose();
+                throw new OperationCanceledException(cancellationToken);
+            }
+
+            return await read.ConfigureAwait(false);
         }
     }
 }
