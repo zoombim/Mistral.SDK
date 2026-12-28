@@ -127,7 +127,11 @@ namespace Mistral.SDK.DTOs
         /// When <c>null</c>, the field is omitted and the model's default applies.
         /// </summary>
         /// <remarks>Only applies to models with adjustable reasoning, and the accepted values vary by model.
-        /// See https://docs.mistral.ai/capabilities/reasoning</remarks>
+        /// See https://docs.mistral.ai/capabilities/reasoning
+        /// <para>The levels that Mistral knows are in <see cref="ReasoningEffortLevels"/>.</para>
+        /// <para>The chat client fills it when it is not set here: from <see cref="Completions.CompletionsEndpoint.ReasoningEffortOption"/>
+        /// in <c>ChatOptions.AdditionalProperties</c>, and otherwise from <c>ChatOptions.Reasoning.Effort</c>. The level is sent as is
+        /// and never changed to another one, so the API returns an error for a level that the model does not accept.</para></remarks>
         [JsonPropertyName("reasoning_effort")]
         public string ReasoningEffort { get; set; }
     }
