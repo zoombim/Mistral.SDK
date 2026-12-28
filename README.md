@@ -134,7 +134,7 @@ var results = new List<ChatCompletionResponse>();
 await foreach (var res in client.Completions.StreamCompletionAsync(request))
 {
     results.Add(res);
-    Console.Write(res.Choices.First().Delta.Content);
+    Console.Write(res.Choices.FirstOrDefault()?.Delta?.Content);
 }
 ```
 ### IChatClient
