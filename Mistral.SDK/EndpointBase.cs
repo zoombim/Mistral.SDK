@@ -73,6 +73,63 @@ namespace Mistral.SDK
             return $"Error at {name} ({description}) with HTTP status code: {response.StatusCode}. Content: {resultAsString ?? "<no content>"}";
         }
 
+        /// <summary>
+        /// Mistral or a gateway can send an error as an event of a stream that has already started, so with HTTP status 200.
+        /// </summary>
+        /// <exception cref="HttpRequestException">Thrown if the event is an error, with the message of the server.</exception>
+        private static void ThrowIfError(SseEvent sseEvent)
+        {
+            bool isError = sseEvent.EventType == "error";
+            string message = null;
+
+            try
+            {
+                using JsonDocument document = JsonDocument.Parse(sseEvent.Data);
+                JsonElement? root = document.RootElement;
+                JsonElement? error = GetMember(root, "error");
+                JsonElement? rootMessage = GetMember(root, "message");
+                JsonElement? detail = GetMember(root, "detail");
+                JsonElement? choices = GetMember(root, "choices");
+                bool hasChoices = choices != null && !(choices.Value.ValueKind == JsonValueKind.Array && choices.Value.GetArrayLength() == 0);
+
+                isError = isError || error != null ||
+                    (!hasChoices && (rootMessage != null || detail != null || GetText(GetMember(root, "object")) == "error"));
+
+                if (isError)
+                {
+                    message = GetText(rootMessage) ?? GetText(GetMember(error, "message")) ??
+                        (error?.ValueKind == JsonValueKind.String ? GetText(error) : null) ?? GetText(detail);
+                }
+            }
+            catch (JsonException)
+            {
+                // The data of an error event can be plain text. Any other event fails when it is read as a chunk.
+            }
+
+            if (isError)
+            {
+                string payload = Cut(sseEvent.Data);
+                throw new HttpRequestException("Error in the streamed response: " +
+                    (message == null ? payload : $"{Cut(message)}. Content: {payload}"));
+            }
+        }
+
+        /// <summary>
+        /// The member of a JSON object, or null if there is no such member, its value is null, or the element is not an object.
+        /// </summary>
+        private static JsonElement? GetMember(JsonElement? element, string name) =>
+            element?.ValueKind == JsonValueKind.Object && element.Value.TryGetProperty(name, out JsonElement value) && value.ValueKind != JsonValueKind.Null
+                ? value
+                : (JsonElement?)null;
+
+        /// <summary>
+        /// The text of a JSON string, or the raw JSON of any other value.
+        /// </summary>
+        private static string GetText(JsonElement? element) =>
+            element?.ValueKind == JsonValueKind.String ? element.Value.GetString() : element?.GetRawText();
+
+        private static string Cut(string text) => text.Length > 2000 ? text.Substring(0, 2000) : text;
+
         protected async Task<ChatCompletionResponse> HttpRequest(string url = null, HttpMethod verb = null, object postData = null, CancellationToken cancellationToken = default)
         {
             var response = await HttpRequestRaw(url, verb, postData, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -176,7 +233,11 @@ namespace Mistral.SDK
             while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
 #endif
             {
-                if (!string.IsNullOrEmpty(line))
+                if (line.StartsWith("event:", StringComparison.Ordinal))
+                {
+                    currentEvent.EventType = line.Substring("event:".Length).Trim();
+                }
+                else if (!string.IsNullOrEmpty(line))
                 {
                     currentEvent.Data = line.Substring("data:".Length).Trim();
                 }
@@ -186,19 +247,14 @@ namespace Mistral.SDK
                     {
                         continue;
                     }
-                    else if (currentEvent.EventType == null)
+                    else
                     {
+                        ThrowIfError(currentEvent);
+
                         var res = await JsonSerializer.DeserializeAsync<ChatCompletionResponse>(
                             new MemoryStream(Encoding.UTF8.GetBytes(currentEvent.Data)), cancellationToken: cancellationToken)
                             .ConfigureAwait(false);
                         yield return res;
-                    }
-                    else if (currentEvent.EventType != null)
-                    {
-                        var res = await JsonSerializer.DeserializeAsync<ErrorResponse>(
-                            new MemoryStream(Encoding.UTF8.GetBytes(currentEvent.Data)), cancellationToken: cancellationToken)
-                            .ConfigureAwait(false);
-                        throw new Exception(res.Error.Message);
                     }
 
                     // Reset the current event for the next one
