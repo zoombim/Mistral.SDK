@@ -25,9 +25,6 @@ namespace Mistral.SDK
         /// </summary>
         protected readonly MistralClient Client;
 
-        private Lazy<HttpClient> _client;
-
-
         /// <summary>
         /// Constructor of the api endpoint base, to be called from the constructor of any derived classes.
         /// </summary>
@@ -35,7 +32,6 @@ namespace Mistral.SDK
         internal EndpointBase(MistralClient client)
         {
             this.Client = client;
-            _client = new Lazy<HttpClient>(GetClient);
         }
     
         /// <summary>
@@ -48,35 +44,28 @@ namespace Mistral.SDK
         /// </summary>
         protected string Url => string.Format(Client.ApiUrlFormat, Client.ApiVersion, Endpoint);
 
-        private HttpClient InnerClient => _client.Value;
-
         /// <summary>
-        /// Gets an HTTPClient with the appropriate authorization and other headers set
+        /// Sets the authorization and User-Agent headers on a single request. The HttpClient may be shared by several clients
+        /// with different API keys, so its default headers are never changed.
         /// </summary>
-        /// <returns>The fully initialized HttpClient</returns>
+        /// <param name="request">The request that is about to be sent</param>
         /// <exception cref="AuthenticationException">Thrown if there is no valid authentication.</exception>
-        protected HttpClient GetClient()
+        private void SetRequestHeaders(HttpRequestMessage request)
         {
-            if (Client.Auth?.ApiKey is null)
+            string apiKey = Client.Auth?.ApiKey;
+
+            if (apiKey is null)
             {
                 throw new AuthenticationException("You must provide API authentication.");
             }
 
-            var customClient = Client.HttpClient;
+            // A header on the request replaces the HttpClient's default header with the same name
+            request.Headers.Add("Authorization", $"Bearer {apiKey}");
 
-            var client = customClient ?? new HttpClient();
-
-            if (!client.DefaultRequestHeaders.Contains("Authorization"))
+            if (!Client.HttpClient.DefaultRequestHeaders.Contains("User-Agent"))
             {
-                client.DefaultRequestHeaders.Add("Authorization", $"Bearer {Client.Auth.ApiKey}");
+                request.Headers.Add("User-Agent", UserAgent);
             }
-
-            if (!client.DefaultRequestHeaders.Contains("User-Agent"))
-            {
-                client.DefaultRequestHeaders.Add("User-Agent", UserAgent);
-            }
-            
-            return client;
         }
 
         private string GetErrorMessage(string resultAsString, HttpResponseMessage response, string name, string description = "")
@@ -108,6 +97,7 @@ namespace Mistral.SDK
             HttpResponseMessage response = null;
             string resultAsString = null;
             HttpRequestMessage req = new HttpRequestMessage(verb, url);
+            SetRequestHeaders(req);
 
             if (postData != null)
             {
@@ -122,8 +112,7 @@ namespace Mistral.SDK
                     req.Content = stringContent;
                 }
             }
-            // Ensure innerClient is thread-safe or use a separate instance per thread
-            response = await InnerClient.SendAsync(req,
+            response = await Client.HttpClient.SendAsync(req,
                 streaming ? HttpCompletionOption.ResponseHeadersRead : HttpCompletionOption.ResponseContentRead, cancellationToken)
                 .ConfigureAwait(false);
 
