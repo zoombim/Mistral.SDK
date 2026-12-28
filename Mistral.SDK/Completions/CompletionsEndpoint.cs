@@ -50,7 +50,7 @@ namespace Mistral.SDK.Completions
         /// </summary>
         /// <param name="request"></param>
         /// <param name="cancellationToken"></param>
-        /// <exception cref="HttpRequestException">Thrown if the request fails.</exception>
+        /// <exception cref="HttpRequestException">Thrown if the request fails, or if the server sends an error inside the stream, which can be after chunks were returned.</exception>
         /// <exception cref="GenerationFailedException">Thrown if Mistral ends the generation with an error. The content before the error is still returned.
         /// Without any content before the error, the request is repeated once first.</exception>
         public async IAsyncEnumerable<ChatCompletionResponse> StreamCompletionAsync(ChatCompletionRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
