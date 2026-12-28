@@ -57,6 +57,15 @@ namespace Mistral.SDK.Tests
 
         [TestMethod]
         [Timeout(30000)]
+        public async Task CutOffEventAfterFinishReasonIsIgnored()
+        {
+            string body = Chunk(Choice(0, "An answer", "stop")) + "data: {\"id\":\"test123\",\"usa";
+
+            await AssertComplete(body, "An answer");
+        }
+
+        [TestMethod]
+        [Timeout(30000)]
         public async Task StreamEndsWithoutDoneWhenBothChoicesHaveFinished()
         {
             string body = Chunk(Choice(0, "One"), Choice(1, "")) + Chunk(Choice(1, "", "stop")) + Chunk(Choice(0, " end", "stop"));

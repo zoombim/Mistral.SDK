@@ -26,7 +26,7 @@ namespace Mistral.SDK.Models
         /// </summary>
         public async Task<ModelList> GetModelsAsync(CancellationToken cancellationToken = default)
         {
-            var response = await HttpRequestRaw(Url, HttpMethod.Get, cancellationToken: cancellationToken).ConfigureAwait(false);
+            using HttpResponseMessage response = await HttpRequestRaw(Url, HttpMethod.Get, cancellationToken: cancellationToken).ConfigureAwait(false);
             
 #if NET8_0_OR_GREATER
             string resultAsString = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
