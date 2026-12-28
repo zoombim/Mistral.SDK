@@ -171,19 +171,31 @@ namespace Mistral.SDK
             SseEvent currentEvent = new SseEvent();
             
 #if NET8_0_OR_GREATER
-            while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null)
+            while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null || currentEvent.Data != null)
 #else
-            while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
+            while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null || currentEvent.Data != null)
 #endif
             {
                 if (!string.IsNullOrEmpty(line))
                 {
-                    currentEvent.Data = line.Substring("data:".Length).Trim();
-                }
-                else // an empty line indicates the end of an event
-                {
-                    if (currentEvent.Data == "[DONE]")
+                    // a comment starts with the colon, so its field name is empty
+                    int colon = line.IndexOf(':');
+                    string field = colon < 0 ? line : line.Substring(0, colon);
+                    string value = colon < 0 ? string.Empty : line.Substring(colon + 1);
+
+                    if (field == "data")
                     {
+                        if (value.StartsWith(" ", StringComparison.Ordinal))
+                            value = value.Substring(1);
+
+                        currentEvent.Data = currentEvent.Data == null ? value : currentEvent.Data + "\n" + value;
+                    }
+                }
+                else // an empty line, or the end of the body, indicates the end of an event
+                {
+                    if (string.IsNullOrWhiteSpace(currentEvent.Data) || currentEvent.Data.Trim() == "[DONE]")
+                    {
+                        currentEvent = new SseEvent();
                         continue;
                     }
                     else if (currentEvent.EventType == null)
