@@ -15,6 +15,9 @@ namespace Mistral.SDK.Completions
 {
     public partial class CompletionsEndpoint : IChatClient
     {
+        private const string DefaultSchemaName = "response_schema";
+        private const string ToolsBeforeJsonInstruction = "If you need information that you do not have, call the tools to get it first. Only then output your final answer, as the raw JSON object without any text or code fences around it.";
+
         private static readonly Regex s_validFunctionCallIdRegex = new("^[a-zA-Z0-9]{9}$");
 
         async Task<ChatResponse> IChatClient.GetResponseAsync(
@@ -306,9 +309,9 @@ namespace Mistral.SDK.Completions
             request.ParallelToolCalls = options?.AllowMultipleToolCalls ?? request.ParallelToolCalls;
             request.RandomSeed ??= (int?)options?.Seed;
 
-            if (options?.ResponseFormat is ChatResponseFormatJson)
+            if (options?.ResponseFormat is ChatResponseFormatJson jsonFormat)
             {
-                request.ResponseFormat ??= new ResponseFormat() { Type = ResponseFormat.ResponseFormatEnum.JSON };
+                request.ResponseFormat ??= ToResponseFormatDTO(jsonFormat);
             }
 
             List<Common.Tool> tools = null;
@@ -350,7 +353,51 @@ namespace Mistral.SDK.Completions
                 }
             }
 
+            // With tools and a schema, the API lets the model start with a tool call, the JSON or text. Without this instruction,
+            // models sometimes skip the tools and return JSON with nulls, or start with text and never get to the JSON.
+            // See https://github.com/mistralai/mistral-common/issues/560.
+            if (request.ResponseFormat?.Type == ResponseFormat.ResponseFormatEnum.JSON_SCHEMA &&
+                request.Tools is { Count: > 0 } &&
+                request.ToolChoice != ToolChoiceType.none)
+            {
+                AddSystemInstruction(request.Messages, ToolsBeforeJsonInstruction);
+            }
+
             return request;
+
+            static void AddSystemInstruction(List<DTOs.ChatMessage> messages, string instruction)
+            {
+                // System messages are already consolidated into one message at the beginning.
+                if (messages[0].Role == DTOs.ChatMessage.RoleEnum.System)
+                {
+                    messages[0] = new(DTOs.ChatMessage.RoleEnum.System, string.Join("\n", messages[0].Content, instruction));
+                }
+                else
+                {
+                    messages.Insert(0, new(DTOs.ChatMessage.RoleEnum.System, instruction));
+                }
+            }
+
+            static ResponseFormat ToResponseFormatDTO(ChatResponseFormatJson jsonFormat)
+            {
+                if (jsonFormat.Schema is not { } schema)
+                {
+                    return new ResponseFormat() { Type = ResponseFormat.ResponseFormatEnum.JSON };
+                }
+
+                return new ResponseFormat()
+                {
+                    Type = ResponseFormat.ResponseFormatEnum.JSON_SCHEMA,
+                    JsonSchema = new ResponseFormatJsonSchema()
+                    {
+                        // The API requires a name, but it is optional in ChatResponseFormat.ForJsonSchema.
+                        Name = jsonFormat.SchemaName ?? DefaultSchemaName,
+                        Description = jsonFormat.SchemaDescription,
+                        Schema = schema,
+                        Strict = true,
+                    }
+                };
+            }
 
             static void MergeUserMessages(DTOs.ChatMessage into, DTOs.ChatMessage other)
             {
