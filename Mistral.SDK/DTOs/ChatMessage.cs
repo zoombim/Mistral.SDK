@@ -95,5 +95,7 @@ namespace Mistral.SDK.DTOs
 
         [JsonPropertyName("tool_call_id")]
         public string ToolCallId { get; set; }
+
+        internal ChatMessage Clone() => (ChatMessage)MemberwiseClone();
     }
 }
