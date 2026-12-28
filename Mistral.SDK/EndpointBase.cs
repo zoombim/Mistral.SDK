@@ -171,7 +171,8 @@ namespace Mistral.SDK
             SseEvent currentEvent = new SseEvent();
             
 #if NET8_0_OR_GREATER
-            while ((line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false)) != null)
+            TimeSpan idleTimeout = Client.StreamIdleTimeout;
+            while ((line = await ReadStreamLineAsync(reader, idleTimeout, cancellationToken).ConfigureAwait(false)) != null)
 #else
             while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null)
 #endif
@@ -206,5 +207,36 @@ namespace Mistral.SDK
                 }
             }
         }
+
+#if NET8_0_OR_GREATER
+        /// <summary>
+        /// Reads one line of a streamed response. The time limit starts with the read, so it does not run while the caller is busy between two reads.
+        /// </summary>
+        /// <exception cref="TimeoutException">Thrown if no complete line arrives within <paramref name="idleTimeout"/>.</exception>
+        private static async Task<string> ReadStreamLineAsync(StreamReader reader, TimeSpan idleTimeout, CancellationToken cancellationToken)
+        {
+            using CancellationTokenSource source = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            if (idleTimeout != Timeout.InfiniteTimeSpan)
+            {
+                source.CancelAfter(idleTimeout);
+            }
+
+            try
+            {
+                return await reader.ReadLineAsync(source.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException e) when (source.IsCancellationRequested)
+            {
+                if (cancellationToken.IsCancellationRequested)
+                {
+                    // The caller gets its own token back, not the linked one
+                    throw new TaskCanceledException(e.Message, e, cancellationToken);
+                }
+
+                throw new TimeoutException(
+                    $"No complete line of the streamed response arrived within {idleTimeout}, the limit set by {nameof(MistralClient)}.{nameof(MistralClient.StreamIdleTimeout)}.", e);
+            }
+        }
+#endif
     }
 }

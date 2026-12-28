@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.Json;
+using System.Threading;
 using Mistral.SDK.Completions;
 using Mistral.SDK.Embeddings;
 using Mistral.SDK.Models;
@@ -28,6 +29,29 @@ namespace Mistral.SDK
         /// Optionally provide a custom HttpClient to send requests.
         /// </summary>
         internal HttpClient HttpClient { get; set; }
+
+        private TimeSpan streamIdleTimeout = TimeSpan.FromMinutes(10);
+
+        /// <summary>
+        /// How long a streamed response may stay silent before a <see cref="TimeoutException"/> is thrown. The default is 10 minutes.
+        /// The limit is measured per line: it starts again for every line that is read, so it does not limit the length of the whole response.
+        /// <see cref="Timeout.InfiniteTimeSpan"/> switches it off. A change applies to the next request.
+        /// </summary>
+        /// <remarks>The netstandard2.0 build does not apply this limit yet.</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">Thrown if the value is not above zero, or is more than <see cref="int.MaxValue"/> milliseconds.</exception>
+        public TimeSpan StreamIdleTimeout
+        {
+            get => streamIdleTimeout;
+            set
+            {
+                if (value != Timeout.InfiniteTimeSpan && (value <= TimeSpan.Zero || value.TotalMilliseconds > int.MaxValue))
+                {
+                    throw new ArgumentOutOfRangeException(nameof(value), value, $"{nameof(StreamIdleTimeout)} must be above zero and at most {int.MaxValue} milliseconds, or {nameof(Timeout)}.{nameof(Timeout.InfiniteTimeSpan)}.");
+                }
+
+                streamIdleTimeout = value;
+            }
+        }
 
         /// <summary>
         /// Creates a new entry point to the Mistral API, handling auth and allowing access to the various API endpoints

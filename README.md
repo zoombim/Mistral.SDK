@@ -39,6 +39,8 @@ You can load the API Key from an environment variable named `MISTRAL_API_KEY` by
 
 The `MistralClient` can optionally take a custom `HttpClient` in the `MistralClient` constructor, which allows you to control elements such as retries and timeouts. Note: If you provide your own `HttpClient`, you are responsible for disposal of that client.
 
+The timeout of the `HttpClient` does not cover a streamed response that goes silent: when no new line arrives for `MistralClient.StreamIdleTimeout` (10 minutes by default), a `TimeoutException` is thrown, and `Timeout.InfiniteTimeSpan` switches this limit off.
+
 ## Usage
 
 There are three ways to start using the `MistralClient`.  The first is to simply new up an instance of the `MistralClient` and start using it, the second is to use the messaging/Embedding client with the new `Microsoft.Extensions.AI.Abstractions` builder.  The third is to use the Completions client with `Microsoft.SemanticKernel`.
