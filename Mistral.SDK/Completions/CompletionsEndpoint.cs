@@ -26,11 +26,19 @@ namespace Mistral.SDK.Completions
         /// </summary>
         /// <param name="request"></param>
         /// <param name="cancellationToken"></param>
+        /// <exception cref="HttpRequestException">Thrown if the request fails.</exception>
+        /// <exception cref="GenerationFailedException">Thrown if Mistral ends the generation with an error, also after the request was repeated once.</exception>
         public async Task<ChatCompletionResponse> GetCompletionAsync(ChatCompletionRequest request, CancellationToken cancellationToken = default)
         {
             request.Stream = false;
 
             var response = await HttpRequest(Url, HttpMethod.Post, request, cancellationToken).ConfigureAwait(false);
+
+            if (GenerationFailed(response))
+            {
+                response = await HttpRequest(Url, HttpMethod.Post, request, cancellationToken).ConfigureAwait(false);
+                ThrowIfGenerationFailed(response);
+            }
 
             response.ToolCalls = ResolveToolCalls(request, response.Choices.Select(c => c.Message));
 
@@ -42,14 +50,82 @@ namespace Mistral.SDK.Completions
         /// </summary>
         /// <param name="request"></param>
         /// <param name="cancellationToken"></param>
+        /// <exception cref="HttpRequestException">Thrown if the request fails.</exception>
+        /// <exception cref="GenerationFailedException">Thrown if Mistral ends the generation with an error. The content before the error is still returned.
+        /// Without any content before the error, the request is repeated once first.</exception>
         public async IAsyncEnumerable<ChatCompletionResponse> StreamCompletionAsync(ChatCompletionRequest request, [EnumeratorCancellation] CancellationToken cancellationToken = default)
         {
             request.Stream = true;
-            await foreach (var result in HttpStreamingRequest(Url, HttpMethod.Post, request, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
+            await foreach (var result in StreamWithRetryAsync(request, cancellationToken).ConfigureAwait(false))
             {
                 result.Choices.First().Delta.Role = ChatMessage.RoleEnum.Assistant;
                 result.ToolCalls = ResolveToolCalls(request, result.Choices.Select(c => c.Delta));
                 yield return result;
+            }
+        }
+
+        /// <summary>
+        /// Streams the chunks of a request, and repeats the request once when the generation fails before it has any content.
+        /// Chunks without content are held back until there is content, so the caller never sees chunks of an attempt that is repeated.
+        /// </summary>
+        private async IAsyncEnumerable<ChatCompletionResponse> StreamWithRetryAsync(ChatCompletionRequest request, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            List<ChatCompletionResponse> heldBack = new List<ChatCompletionResponse>();
+            bool hasContent = false;
+            bool retried = false;
+            bool retry;
+
+            do
+            {
+                retry = false;
+
+                await foreach (ChatCompletionResponse result in HttpStreamingRequest(Url, HttpMethod.Post, request, cancellationToken).WithCancellation(cancellationToken).ConfigureAwait(false))
+                {
+                    if (!hasContent && !retried && GenerationFailed(result))
+                    {
+                        heldBack.Clear();
+                        retried = true;
+                        retry = true;
+                        break;
+                    }
+
+                    ThrowIfGenerationFailed(result);
+
+                    heldBack.Add(result);
+                    hasContent = hasContent || HasContent(result);
+
+                    if (hasContent)
+                    {
+                        foreach (ChatCompletionResponse chunk in heldBack)
+                            yield return chunk;
+                        heldBack.Clear();
+                    }
+                }
+            } while (retry);
+
+            foreach (ChatCompletionResponse chunk in heldBack)
+                yield return chunk;
+        }
+
+        /// <summary>
+        /// Whether a streamed chunk has text, thinking or a tool call.
+        /// </summary>
+        private static bool HasContent(ChatCompletionResponse chunk) => chunk.Choices.Any(c =>
+            !string.IsNullOrEmpty(c.Delta?.Content) || c.Delta?.ContentChunks is { Count: > 0 } || c.Delta?.ToolCalls is { Count: > 0 });
+
+        private static bool GenerationFailed(ChatCompletionResponse response) =>
+            response.Choices.Any(c => c.FinishReason == Choice.FinishReasonEnum.Error);
+
+        /// <summary>
+        /// Mistral can end a generation with an error in a response with HTTP status 200. What was written is not a complete answer,
+        /// so this is reported as a <see cref="GenerationFailedException"/>, which is an <see cref="HttpRequestException"/> like an internal server error (HTTP 500).
+        /// </summary>
+        private static void ThrowIfGenerationFailed(ChatCompletionResponse response)
+        {
+            if (GenerationFailed(response))
+            {
+                throw new GenerationFailedException(
+                    $"Mistral ended the generation with an error (finish_reason \"error\", model {response.Model}, response {response.Id}), which can happen occasionally. Please retry your request.");
             }
         }
 
